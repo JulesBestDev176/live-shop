@@ -26,7 +26,7 @@ npm run dev:web   # dans un autre
 | Vendeuse       | <http://localhost:4200/connexion>     | 77 000 00 10                  |
 | Administration | <http://localhost:4200/connexion>     | 77 000 00 99 (`ADMIN_PHONES`) |
 
-En développement, le code de connexion s'affiche dans la console de l'API. Le lien Wave de la
+En développement, le code de connexion s'affiche dans la console de l'API, sauf avec Relayio. Le lien Wave de la
 démonstration est faux : remplacez-le par le vôtre pour essayer un vrai paiement.
 
 ### Essayer depuis un téléphone
@@ -75,9 +75,9 @@ npm run build
 
 ## Mettre en production
 
-- **Envoi des codes** : l'API refuse de démarrer en production tant qu'aucun service de SMS ou de
-  WhatsApp n'est branché. Ajoutez une classe qui étend `MessageSender`, puis acceptez son nom dans
-  `config/env.ts`.
+- **Envoi des codes** : mettez `MESSAGE_DRIVER=relayio`, `RELAYIO_API_KEY` et `RELAYIO_INSTANCE_ID`
+  pour les envoyer par WhatsApp avec Relayio. L'API refuse de démarrer en production sans cela.
+  Surveillez la session dans la console Relayio : si le numéro est déconnecté, l'API ne le voit pas.
 - Servez `apps/web/dist/web/browser` et `/api` sur le même domaine, en HTTPS. Le proxy doit laisser
   passer les WebSocket de `/api/ws` et limiter les connexions par adresse.
 - `TRUST_PROXY` : le nombre de proxys devant l'API.

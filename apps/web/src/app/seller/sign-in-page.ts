@@ -11,7 +11,9 @@ import { Toast } from '../core/toast';
       @switch (step()) {
         @case ('phone') {
           <h1>Vendez pendant vos lives.</h1>
-          <p class="muted">Entrez votre numéro, vous recevez un code pour vous connecter.</p>
+          <p class="muted">
+            Entrez votre numéro, vous recevez un code sur WhatsApp pour vous connecter.
+          </p>
           <label class="field"
             >Numéro de téléphone
             <input

@@ -10,7 +10,9 @@ export interface Env {
   trustProxy: number;
   s3: { endpoint: string; region: string; bucket: string; accessKey: string; secretKey: string };
   waveApiUrl: string;
-  messageDriver: 'log';
+  messageDriver: 'log' | 'relayio';
+  /** Empty with the `log` driver. */
+  relayio: { url: string; apiKey: string; instanceId: string };
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
@@ -20,6 +22,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (!value) missing.push(name);
     return value ?? '';
   };
+
+  const messageDriver = source.MESSAGE_DRIVER || 'log';
+  if (messageDriver !== 'log' && messageDriver !== 'relayio') {
+    throw new Error(`Unknown MESSAGE_DRIVER: ${messageDriver}`);
+  }
+  const forRelayio = (name: string) => (messageDriver === 'relayio' ? read(name) : '');
 
   const env: Env = {
     production: source.NODE_ENV === 'production',
@@ -41,22 +49,25 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
       secretKey: read('S3_SECRET_KEY'),
     },
     waveApiUrl: read('WAVE_API_URL').replace(/\/$/, ''),
-    messageDriver: 'log',
+    messageDriver,
+    relayio: {
+      url: forRelayio('RELAYIO_URL').replace(/\/$/, ''),
+      apiKey: forRelayio('RELAYIO_API_KEY'),
+      instanceId: forRelayio('RELAYIO_INSTANCE_ID'),
+    },
   };
 
   if (missing.length) throw new Error(`Missing environment variables: ${missing.join(', ')}`);
   if (env.appSecret.length < 32) throw new Error('APP_SECRET must be at least 32 characters');
-  if ((source.MESSAGE_DRIVER ?? 'log') !== 'log') {
-    throw new Error(`Unknown MESSAGE_DRIVER: ${source.MESSAGE_DRIVER}`);
-  }
   if (env.production) {
     if (!env.webUrl.startsWith('https://')) throw new Error('WEB_URL must use https in production');
     if (!env.waveApiUrl.startsWith('https://')) throw new Error('WAVE_API_URL must use https');
     if (env.appSecret.startsWith('changez-moi')) throw new Error('APP_SECRET is the example value');
     // Login codes would only be written to the logs, so nobody could sign in safely.
-    throw new Error(
-      'MESSAGE_DRIVER=log is not allowed in production: add an SMS or WhatsApp driver',
-    );
+    if (env.messageDriver === 'log') {
+      throw new Error('MESSAGE_DRIVER=log is not allowed in production: use relayio');
+    }
+    if (!env.relayio.url.startsWith('https://')) throw new Error('RELAYIO_URL must use https');
   }
   return env;
 }
