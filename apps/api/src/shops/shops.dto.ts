@@ -42,7 +42,6 @@ export class ShopSettingsDto {
   @AtLeastOne() answer_hours?: number;
   @AtLeastOne() block_after?: number;
   @AtLeastOne() preorder_days?: number;
-  @AtLeastOne() max_quantity?: number;
   @AtLeastOne() delivery_reminder_days?: number;
 }
 

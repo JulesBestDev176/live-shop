@@ -45,9 +45,6 @@ export class CheckoutService {
       );
     }
     const rules = this.settings.forShop(shop, await this.settings.platform());
-    if (dto.quantity > rules.max_quantity) {
-      throw badRequest('TOO_MANY_ITEMS', `${rules.max_quantity} articles au plus par commande.`);
-    }
     // A payment link made by the Wave API closes by itself after 30 minutes.
     const holdMinutes =
       method.provider === 'wave'

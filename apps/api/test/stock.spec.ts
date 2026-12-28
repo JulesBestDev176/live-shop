@@ -47,6 +47,14 @@ describe('Stock', () => {
     expect(h.onlySession().checkout_status).toBe('expired');
   });
 
+  it('lets a customer take everything in stock, and nothing more', async () => {
+    const shop = await h.openShop({ stock: 12 });
+    const reply = await shop.order({ quantity: 13, expectedAmount: 163500 }).expect(409);
+    expect(reply.body).toMatchObject({ code: 'SOLD_OUT', stock: 12 });
+    await shop.placed({ quantity: 12, expectedAmount: 151000 });
+    expect(await h.stockOf(shop.variantId)).toBe(0);
+  });
+
   it('returns the same order when the page sends it twice', async () => {
     const shop = await h.openShop({ stock: 5 });
     const requestId = randomUUID();

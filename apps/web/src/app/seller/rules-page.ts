@@ -11,7 +11,6 @@ const RULES: [key: ShopRule, label: string, unit: string][] = [
   ['hold_minutes', 'Temps pour payer', 'minutes'],
   ['answer_hours', 'Annuler sans argent reçu après', 'heures'],
   ['preorder_days', 'Délai de précommande', 'jours'],
-  ['max_quantity', 'Articles par commande', 'au plus'],
   ['delivery_reminder_days', 'Me relancer si non livrée après', 'jours'],
   ['block_after', 'Bloquer un numéro après', 'faux paiements'],
 ];

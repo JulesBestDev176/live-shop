@@ -216,10 +216,7 @@ export class ArticlePage {
     () => this.stock() === 0 && (this.product()?.preorderLeft ?? 0) > 0,
   );
   protected readonly max = computed(() =>
-    Math.min(
-      this.store.catalog()?.shop.maxQuantity ?? 1,
-      this.preorder() ? (this.product()?.preorderLeft ?? 0) : this.stock(),
-    ),
+    this.preorder() ? (this.product()?.preorderLeft ?? 0) : this.stock(),
   );
   /** Follows the stock down when others buy while the page is open. */
   protected readonly quantity = linkedSignal<number, number>({

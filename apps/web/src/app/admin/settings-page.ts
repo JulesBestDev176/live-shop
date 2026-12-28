@@ -10,7 +10,6 @@ const DEFAULTS: [key: string, label: string, unit: string][] = [
   ['hold_minutes', 'Temps pour payer', 'minutes'],
   ['answer_hours', 'Annuler sans argent reçu', 'heures'],
   ['preorder_days', 'Délai de précommande', 'jours'],
-  ['max_quantity', 'Articles par commande', 'au plus'],
   ['delivery_reminder_days', 'Relance si non livrée', 'jours'],
   ['block_after', 'Bloquer un numéro après', 'faux paiements'],
   ['delivery_fee', 'Frais de livraison', 'F CFA'],

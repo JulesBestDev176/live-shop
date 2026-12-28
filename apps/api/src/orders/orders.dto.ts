@@ -12,10 +12,12 @@ import {
   Matches,
   MaxLength,
   Min,
+  Max,
   MinLength,
 } from 'class-validator';
 import { PAYMENT_METHOD_KINDS, type PaymentMethodKind } from '../database/entities.js';
 import { PHONE, ToPhone, Trim } from '../infra/phone.js';
+import { MAX_SETTING } from '../settings/setting-keys.js';
 
 export class CreateOrderDto {
   /** Made by the page. Sending the same order twice returns the first one. */
@@ -23,7 +25,8 @@ export class CreateOrderDto {
 
   @IsString() @MaxLength(60) shopSlug: string;
   @IsUUID() variantId: string;
-  @IsInt() @Min(1) quantity: number;
+  /** Limited by the stock, or by the places left for a preorder. */
+  @IsInt() @Min(1) @Max(MAX_SETTING) quantity: number;
 
   /** What the customer saw. The order is refused when it no longer matches. */
   @IsBoolean() preorder: boolean;

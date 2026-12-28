@@ -3,7 +3,6 @@ const DEFAULT_KEYS = [
   'hold_minutes',
   'answer_hours',
   'preorder_days',
-  'max_quantity',
   'delivery_reminder_days',
   'block_after',
   'delivery_fee',
@@ -35,7 +34,6 @@ export const SHOP_SETTING_KEYS = [
   'hold_minutes',
   'answer_hours',
   'preorder_days',
-  'max_quantity',
   'delivery_reminder_days',
   'block_after',
 ] as const satisfies readonly SettingKey[];

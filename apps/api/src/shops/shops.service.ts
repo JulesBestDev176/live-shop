@@ -214,7 +214,6 @@ export class ShopsService {
         paymentMethods: methods.map(presentOffered),
         feeMode: shop.feeMode,
         pickupEnabled: shop.pickupEnabled,
-        maxQuantity: settings.max_quantity,
         holdMinutes: settings.hold_minutes,
       },
       featuredProductId: live?.featuredProductId ?? null,

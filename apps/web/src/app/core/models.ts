@@ -60,7 +60,6 @@ export interface Catalog {
     paymentMethods: Pick<PaymentMethod, 'kind' | 'label'>[];
     feeMode: FeeMode;
     pickupEnabled: boolean;
-    maxQuantity: number;
     holdMinutes: number;
   };
   featuredProductId: string | null;
@@ -131,12 +130,7 @@ export type CancelPolicy = 'never' | 'before_preparation' | 'before_departure';
 
 /** Chosen freely by the seller. The admin only gives the starting values. */
 export type ShopRule =
-  | 'hold_minutes'
-  | 'answer_hours'
-  | 'preorder_days'
-  | 'max_quantity'
-  | 'delivery_reminder_days'
-  | 'block_after';
+  'hold_minutes' | 'answer_hours' | 'preorder_days' | 'delivery_reminder_days' | 'block_after';
 
 export interface SellerShop extends ShopBrand {
   status: 'pending' | 'active' | 'suspended';
