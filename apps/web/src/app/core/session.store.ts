@@ -28,12 +28,12 @@ export class SessionStore {
   async signOut(): Promise<void> {
     await this.api.post('/auth/sign-out');
     this.account = null;
-    await this.router.navigateByUrl('/connexion');
+    await this.router.navigateByUrl('/vendeuse/connexion');
   }
 
   /** The session ended on the server, for example after 30 days. */
   async expired(): Promise<void> {
     this.account = null;
-    await this.router.navigateByUrl('/connexion');
+    await this.router.navigateByUrl('/vendeuse/connexion');
   }
 }

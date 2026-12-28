@@ -11,7 +11,7 @@ const isAdmin: CanActivateFn = async () => {
   const router = inject(Router);
   const account = await inject(SessionStore).load();
   if (account?.role === 'admin') return true;
-  return router.parseUrl(account ? '/vendeuse' : '/connexion');
+  return router.parseUrl(account ? '/vendeuse' : '/vendeuse/connexion');
 };
 
 const routes: Routes = [

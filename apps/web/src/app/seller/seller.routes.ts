@@ -1,10 +1,11 @@
 import { inject } from '@angular/core';
-import { type CanActivateFn, Router, type Routes } from '@angular/router';
+import { type CanActivateFn, RedirectCommand, Router, type Routes } from '@angular/router';
 import { SessionStore } from '../core/session.store';
 import { BlockedPage } from './blocked-page';
 import { DeliverySettingsPage } from './delivery-settings-page';
 import { HelpersPage } from './helpers';
 import { LivePage } from './live-page';
+import { OfflinePage } from './offline-page';
 import { OrdersPage } from './orders-page';
 import { PaymentSettingsPage } from './payment-settings-page';
 import { ProductPage } from './product-page';
@@ -16,10 +17,17 @@ import { ShopSettingsPage } from './shop-settings-page';
 
 const hasShop: CanActivateFn = async () => {
   const router = inject(Router);
-  const account = await inject(SessionStore).load();
-  if (!account) return router.parseUrl('/connexion');
+  let account;
+  try {
+    account = await inject(SessionStore).load();
+  } catch {
+    return new RedirectCommand(router.parseUrl('/vendeuse/hors-ligne'), {
+      skipLocationChange: true,
+    });
+  }
+  if (!account) return router.parseUrl('/vendeuse/connexion');
   if (account.hasShop) return true;
-  return router.parseUrl(account.role === 'admin' ? '/admin' : '/connexion');
+  return router.parseUrl(account.role === 'admin' ? '/admin' : '/vendeuse/connexion');
 };
 
 const isOwner: CanActivateFn = async () => {
@@ -29,6 +37,7 @@ const isOwner: CanActivateFn = async () => {
 };
 
 const routes: Routes = [
+  { path: 'hors-ligne', component: OfflinePage },
   {
     path: '',
     component: SellerFrame,

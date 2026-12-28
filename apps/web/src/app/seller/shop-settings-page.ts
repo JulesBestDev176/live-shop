@@ -7,10 +7,11 @@ import { SessionStore } from '../core/session.store';
 import { Toast } from '../core/toast';
 import { Icon, Logo } from '../shared/ui';
 import { SHOP_COLORS } from './colors';
+import { InstallApp } from './install-app';
 import { SellerStore } from './seller.store';
 
 @Component({
-  imports: [Icon, Logo, RouterLink],
+  imports: [Icon, InstallApp, Logo, RouterLink],
   template: `
     @if (store.shop(); as shop) {
       <div class="body">
@@ -86,6 +87,7 @@ import { SellerStore } from './seller.store';
             </a>
           }
         </div>
+        <app-install-app />
         <a class="link small" [href]="'/b/' + shop.slug" target="_blank">Voir ma page cliente</a>
         <button type="button" class="link small" (click)="session.signOut()">Me déconnecter</button>
       </div>

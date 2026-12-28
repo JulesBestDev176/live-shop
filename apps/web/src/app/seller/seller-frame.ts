@@ -2,6 +2,7 @@ import { Component, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { textOn } from '../core/format';
 import { liveUpdates } from '../core/live-updates';
+import { Installable } from './installable';
 import { SellerStore } from './seller.store';
 
 @Component({
@@ -117,6 +118,9 @@ export class SellerFrame {
   });
 
   constructor() {
+    // A helper's access ends one day: she keeps using her link.
+    const ownShop = computed(() => (this.store.isHelper() ? null : this.store.shop()));
+    inject(Installable).offer(ownShop);
     liveUpdates({ follow: () => 'seller', refresh: () => this.store.refresh() });
   }
 }

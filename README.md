@@ -23,8 +23,8 @@ npm run dev:web   # dans un autre
 | Qui            | Adresse                               | Connexion                     |
 | -------------- | ------------------------------------- | ----------------------------- |
 | Cliente        | <http://localhost:4200/b/awa-couture> | aucune                        |
-| Vendeuse       | <http://localhost:4200/connexion>     | 77 000 00 10                  |
-| Administration | <http://localhost:4200/connexion>     | 77 000 00 99 (`ADMIN_PHONES`) |
+| Vendeuse       | <http://localhost:4200/vendeuse/connexion>     | 77 000 00 10                  |
+| Administration | <http://localhost:4200/vendeuse/connexion>     | 77 000 00 99 (`ADMIN_PHONES`) |
 
 En développement, le code de connexion s'affiche dans la console de l'API, sauf avec Relayio. Le lien Wave de la
 démonstration est faux : remplacez-le par le vôtre pour essayer un vrai paiement.
@@ -47,6 +47,15 @@ Chaque boutique a une adresse fixe, `/b/<boutique>`. Dans le mode live, « Parta
 le lien, de montrer le QR code en grand (par exemple avec le second téléphone, devant la caméra) ou
 d'enregistrer une image à imprimer avec le logo, le nom, le QR code et l'adresse. Le QR code utilise
 l'adresse ouverte dans le navigateur : ne l'imprimez qu'avec l'adresse définitive du site.
+
+## Installer la boutique sur l'écran d'accueil
+
+Dans « Boutique », la vendeuse peut installer son espace sur son téléphone, avec le nom, la couleur
+et le logo de sa boutique. La page cliente reste un simple lien. Les téléphones ne l'acceptent qu'en
+HTTPS (ou avec `localhost`) : l'installation n'est donc pas proposée depuis l'adresse Wi-Fi.
+
+`apps/web/public/app-worker.js` garde seulement les fichiers de l'application, dans la version
+construite avec `ng build`. Le stock, les commandes et les paiements viennent toujours du serveur.
 
 ## Le paiement
 
@@ -87,6 +96,8 @@ npm run build
   Surveillez la session dans la console Relayio : si le numéro est déconnecté, l'API ne le voit pas.
 - Servez `apps/web/dist/web/browser` et `/api` sur le même domaine, en HTTPS. Le proxy doit laisser
   passer les WebSocket de `/api/ws` et limiter les connexions par adresse.
+- Servez `index.html` et `app-worker.js` avec `Cache-Control: no-cache`, et `index.html` pour toute
+  adresse qui n'est pas un fichier.
 - `TRUST_PROXY` : le nombre de proxys devant l'API.
 - Changez `APP_SECRET` et tous les mots de passe, et sauvegardez PostgreSQL et le stockage.
 - Lancez `npm run migrate:prod -w api` avant chaque nouvelle version.

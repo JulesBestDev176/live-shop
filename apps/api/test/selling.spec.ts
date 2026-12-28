@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { ADMIN_PHONE, Harness } from './harness.js';
 
 const h = new Harness();
@@ -147,5 +148,28 @@ describe('Live', () => {
     expect(await shop.seller.get('/seller/products')).toHaveLength(0);
     await shop.seller.post(`/seller/products/${shop.product.id}/restore`, {}, 201);
     expect(await shop.seller.get('/seller/products')).toHaveLength(1);
+  });
+});
+
+describe('Installed application', () => {
+  it('carries the name, colour and icon of the shop, and nothing private', async () => {
+    const shop = await h.openShop();
+    const { slug, name, contactPhone } = await shop.seller.get('/seller/shop');
+    const reply = await h.http.get(`/api/shops/${slug}/app.webmanifest`).buffer(true).expect(200);
+    expect(reply.headers['content-type']).toContain('application/manifest+json');
+    const manifest = JSON.parse(reply.text ?? String(reply.body));
+    expect(manifest).toMatchObject({ name, scope: '/vendeuse', display: 'standalone' });
+    expect(JSON.stringify(manifest)).not.toContain(contactPhone);
+
+    for (const { src, sizes } of manifest.icons) {
+      const icon = await h.http
+        .get(src)
+        .expect(200)
+        .expect('Content-Type', /image\/png/);
+      const { width, height } = await sharp(icon.body).metadata();
+      expect(`${width}x${height}`).toBe(sizes);
+    }
+    await h.http.get(`/api/shops/${slug}/icon/4000`).expect(404);
+    await h.http.get('/api/shops/unknown/app.webmanifest').expect(404);
   });
 });
