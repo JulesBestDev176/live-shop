@@ -1,33 +1,45 @@
-export const SETTING_KEYS = [
+/** Starting values for every shop, set by the admin. */
+const DEFAULT_KEYS = [
   'hold_minutes',
+  'answer_hours',
   'preorder_days',
   'max_quantity',
   'delivery_reminder_days',
+  'block_after',
   'delivery_fee',
-  'handover_attempts',
-  'manual_reminder_minutes',
+] as const;
+
+/** How the platform itself works. Sellers never change these. */
+const PLATFORM_KEYS = [
   'keep_expired_days',
   'keep_unsold_photo_days',
   'keep_customer_months',
   'keep_order_years',
-  'require_approval',
-  'allow_manual_payment',
 ] as const;
 
+/** 0 or 1. */
+export const SWITCH_KEYS = [
+  'require_approval',
+  'allow_wave',
+  'allow_orange_money',
+  'allow_yas',
+  'allow_other',
+  'allow_wave_api',
+] as const;
+
+export const SETTING_KEYS = [...DEFAULT_KEYS, ...PLATFORM_KEYS, ...SWITCH_KEYS] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
-/** Settings a shop can override, when the admin allows it. */
+/** Settings that each seller changes freely. The delivery fee is set per zone instead. */
 export const SHOP_SETTING_KEYS = [
   'hold_minutes',
+  'answer_hours',
   'preorder_days',
   'max_quantity',
   'delivery_reminder_days',
+  'block_after',
 ] as const satisfies readonly SettingKey[];
-
 export type ShopSettingKey = (typeof SHOP_SETTING_KEYS)[number];
 
-/** Limits no admin can exceed. A Wave payment link lives 30 minutes, so a hold cannot outlast it. */
-export const HARD_LIMITS: Partial<Record<SettingKey, { min: number; max: number }>> = {
-  hold_minutes: { min: 2, max: 30 },
-  handover_attempts: { min: 1, max: 20 },
-};
+/** No business meaning: only keeps dates and sums inside what the database can hold. */
+export const MAX_SETTING = 1_000_000;

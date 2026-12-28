@@ -9,7 +9,6 @@ export type NotificationKind =
   | 'refund_due'
   | 'order_cancelled'
   | 'wave_rejected'
-  | 'delivery_issue'
   | 'delivered'
   | 'reminder';
 

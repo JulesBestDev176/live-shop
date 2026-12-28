@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { Matches } from 'class-validator';
+import { IsString, Matches, MaxLength } from 'class-validator';
 import type { CookieOptions, Request, Response } from 'express';
 import { DataSource } from 'typeorm';
 import { ENV, type Env } from '../config/config.module.js';
@@ -19,6 +19,10 @@ class SendCodeDto {
 class SignInDto extends SendCodeDto {
   @Matches(/^\d{6}$/, { message: 'Le code contient 6 chiffres.' })
   code: string;
+}
+
+class JoinDto {
+  @IsString() @MaxLength(100) token: string;
 }
 
 @Controller('auth')
@@ -45,9 +49,15 @@ export class AuthController {
   @HttpCode(200)
   @RateLimit('otp-check', 60, 3600)
   async signIn(@Body() dto: SignInDto, @Res({ passthrough: true }) response: Response) {
-    const { token, user } = await this.auth.signIn(dto.phone, dto.code);
-    response.cookie(SESSION_COOKIE, token, { ...this.cookie, maxAge: SESSION_DAYS * 86_400_000 });
-    return this.describe(user);
+    return this.remember(response, await this.auth.signIn(dto.phone, dto.code));
+  }
+
+  /** A POST behind a button: a link preview in WhatsApp must not use up the invitation. */
+  @Post('join')
+  @HttpCode(200)
+  @RateLimit('join', 60, 3600)
+  async join(@Body() dto: JoinDto, @Res({ passthrough: true }) response: Response) {
+    return this.remember(response, await this.auth.join(dto.token));
   }
 
   @Post('sign-out')
@@ -64,8 +74,14 @@ export class AuthController {
     return this.describe(user);
   }
 
+  private remember(response: Response, { token, user }: { token: string; user: CurrentUser }) {
+    response.cookie(SESSION_COOKIE, token, { ...this.cookie, maxAge: SESSION_DAYS * 86_400_000 });
+    return this.describe(user);
+  }
+
   private async describe(user: CurrentUser) {
-    const hasShop = await this.db.manager.existsBy(Shop, { ownerId: user.id });
-    return { phone: user.phone, role: user.role, hasShop };
+    const isHelper = !!user.helper;
+    const hasShop = isHelper || (await this.db.manager.existsBy(Shop, { ownerId: user.id }));
+    return { phone: user.phone, role: user.role, hasShop, isHelper };
   }
 }

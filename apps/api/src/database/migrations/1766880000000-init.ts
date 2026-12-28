@@ -12,20 +12,16 @@ export class Init1766880000000 implements MigrationInterface {
 
       CREATE TABLE sessions (
         token_hash text PRIMARY KEY,
-        user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+        user_id uuid REFERENCES users ON DELETE CASCADE,
         expires_at timestamptz NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE INDEX sessions_user_idx ON sessions (user_id);
 
-      -- Admin defaults, limits and permissions. min/max are null for on/off settings.
+      -- Defaults for the shops and rules of the platform. On/off settings are 1 or 0.
       CREATE TABLE platform_settings (
         key text PRIMARY KEY,
-        value integer NOT NULL,
-        min integer,
-        max integer,
-        seller_editable boolean NOT NULL DEFAULT false,
-        CHECK (min IS NULL OR (min <= value AND value <= max))
+        value integer NOT NULL CHECK (value >= 0)
       );
 
       CREATE TABLE shops (
@@ -37,13 +33,10 @@ export class Init1766880000000 implements MigrationInterface {
         accent_color text NOT NULL DEFAULT '#C8104B' CHECK (accent_color ~ '^#[0-9A-F]{6}$'),
         logo_key text,
         status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended')),
-        payment_mode text NOT NULL DEFAULT 'wave' CHECK (payment_mode IN ('wave', 'manual')),
         wave_status text NOT NULL DEFAULT 'none' CHECK (wave_status IN ('none', 'connected', 'rejected')),
         wave_api_key_encrypted text,
         wave_webhook_secret_encrypted text,
         wave_rejected_at timestamptz,
-        manual_wave_number text,
-        manual_wave_holder text,
         -- Only the settings the seller changed. Everything else follows platform_settings.
         setting_overrides jsonb NOT NULL DEFAULT '{}',
         cancel_policy text NOT NULL DEFAULT 'before_preparation'
@@ -51,9 +44,37 @@ export class Init1766880000000 implements MigrationInterface {
         accept_late_payment boolean NOT NULL DEFAULT true,
         fee_mode text NOT NULL DEFAULT 'with_order' CHECK (fee_mode IN ('with_order', 'on_delivery')),
         pickup_enabled boolean NOT NULL DEFAULT false,
-        couriers_enabled boolean NOT NULL DEFAULT false,
         last_order_number integer NOT NULL DEFAULT 0,
         created_at timestamptz NOT NULL DEFAULT now()
+      );
+
+      -- Someone who confirms payments and prepares orders, without access to the settings.
+      CREATE TABLE helpers (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        shop_id uuid NOT NULL REFERENCES shops ON DELETE CASCADE,
+        name text NOT NULL,
+        invite_hash text UNIQUE,
+        invite_expires_at timestamptz,
+        joined_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX helpers_shop_idx ON helpers (shop_id);
+      -- Deleting a helper closes their sessions at once.
+      ALTER TABLE sessions
+        ADD helper_id uuid REFERENCES helpers ON DELETE CASCADE,
+        ADD CHECK (num_nonnulls(user_id, helper_id) = 1);
+
+      -- Where customers send the money. One row per service: Wave, Orange Money...
+      CREATE TABLE payment_methods (
+        shop_id uuid NOT NULL REFERENCES shops ON DELETE CASCADE,
+        kind text NOT NULL CHECK (kind IN ('wave', 'orange_money', 'yas', 'other')),
+        label text NOT NULL,
+        link text,
+        number text,
+        holder text,
+        enabled boolean NOT NULL DEFAULT true,
+        PRIMARY KEY (shop_id, kind),
+        CHECK (link IS NOT NULL OR number IS NOT NULL)
       );
 
       CREATE TABLE delivery_zones (
@@ -64,26 +85,6 @@ export class Init1766880000000 implements MigrationInterface {
         created_at timestamptz NOT NULL DEFAULT now(),
         UNIQUE (shop_id, name)
       );
-
-      CREATE TABLE couriers (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        shop_id uuid NOT NULL REFERENCES shops ON DELETE CASCADE,
-        name text NOT NULL,
-        phone text NOT NULL,
-        areas text NOT NULL DEFAULT '',
-        active boolean NOT NULL DEFAULT true,
-        created_at timestamptz NOT NULL DEFAULT now()
-      );
-      CREATE INDEX couriers_shop_idx ON couriers (shop_id) WHERE active;
-
-      CREATE TABLE tours (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        shop_id uuid NOT NULL REFERENCES shops ON DELETE CASCADE,
-        courier_id uuid NOT NULL REFERENCES couriers,
-        expires_at timestamptz NOT NULL,
-        created_at timestamptz NOT NULL DEFAULT now()
-      );
-      CREATE INDEX tours_courier_idx ON tours (courier_id, expires_at);
 
       CREATE TABLE products (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -153,6 +154,9 @@ export class Init1766880000000 implements MigrationInterface {
 
         customer_name text NOT NULL,
         customer_phone text NOT NULL,
+        -- Random id kept by the browser, to recognise someone who changes number.
+        device_id uuid,
+        forgiven boolean NOT NULL DEFAULT false,
         method text NOT NULL CHECK (method IN ('delivery', 'pickup')),
         zone_name text NOT NULL,
         landmark text NOT NULL DEFAULT '',
@@ -166,12 +170,6 @@ export class Init1766880000000 implements MigrationInterface {
         hold_expires_at timestamptz NOT NULL,
         promised_at timestamptz,
 
-        courier_id uuid REFERENCES couriers,
-        tour_id uuid REFERENCES tours,
-        handover_code text NOT NULL,
-        handover_attempts integer NOT NULL DEFAULT 0,
-        delivery_proof text CHECK (delivery_proof IN ('code', 'seller')),
-        delivery_issue text,
         reminded_at timestamptz,
 
         created_at timestamptz NOT NULL DEFAULT now(),
@@ -184,12 +182,13 @@ export class Init1766880000000 implements MigrationInterface {
         anonymized_at timestamptz,
         UNIQUE (shop_id, number)
       );
-      CREATE INDEX orders_expiry_idx ON orders (hold_expires_at) WHERE payment_status = 'pending';
+      CREATE INDEX orders_expiry_idx ON orders (hold_expires_at)
+        WHERE payment_status IN ('pending', 'submitted');
       CREATE INDEX orders_shop_idx ON orders (shop_id, fulfillment_status, created_at DESC);
       CREATE INDEX orders_created_idx ON orders (created_at DESC);
-      CREATE INDEX orders_tour_idx ON orders (tour_id) WHERE tour_id IS NOT NULL;
       CREATE INDEX orders_product_idx ON orders (product_id);
-      CREATE INDEX orders_pending_phone_idx ON orders (shop_id, customer_phone) WHERE payment_status = 'pending';
+      CREATE INDEX orders_phone_idx ON orders (shop_id, customer_phone);
+      CREATE INDEX orders_device_idx ON orders (shop_id, device_id);
 
       CREATE TABLE payments (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -199,10 +198,16 @@ export class Init1766880000000 implements MigrationInterface {
         status text NOT NULL DEFAULT 'open' CHECK (status IN
           ('open', 'submitted', 'not_found', 'succeeded', 'closed', 'refund_due', 'refunded')),
         amount integer NOT NULL CHECK (amount > 0),
-        wave_session_id text UNIQUE,
+        -- What the customer was shown, copied so a later change never sends her elsewhere.
+        method text NOT NULL,
+        method_label text NOT NULL,
         launch_url text,
+        pay_number text,
+        pay_holder text,
+        wave_session_id text UNIQUE,
         transaction_id text,
-        manual_reference text,
+        -- Name of the helper who answered. Null when the seller or Wave did.
+        answered_by text,
         late boolean NOT NULL DEFAULT false,
         closed_at timestamptz,
         completed_at timestamptz,
@@ -210,9 +215,6 @@ export class Init1766880000000 implements MigrationInterface {
         created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE UNIQUE INDEX payments_order_idx ON payments (order_id);
-      -- One Wave receipt can pay for one order only.
-      CREATE UNIQUE INDEX payments_reference_idx ON payments (shop_id, manual_reference)
-        WHERE manual_reference IS NOT NULL;
       CREATE INDEX payments_watch_idx ON payments (created_at) WHERE provider = 'wave' AND status = 'open';
 
       CREATE TABLE notifications (
@@ -226,27 +228,77 @@ export class Init1766880000000 implements MigrationInterface {
       );
       CREATE INDEX notifications_shop_idx ON notifications (shop_id, created_at DESC);
 
-      INSERT INTO platform_settings (key, value, min, max, seller_editable) VALUES
-        ('hold_minutes', 10, 5, 30, true),
-        ('preorder_days', 10, 1, 30, true),
-        ('max_quantity', 5, 1, 20, true),
-        ('delivery_reminder_days', 2, 1, 7, true),
-        ('delivery_fee', 1500, 0, 10000, true),
-        ('handover_attempts', 5, 3, 10, false),
-        ('manual_reminder_minutes', 15, 5, 120, false),
-        ('keep_expired_days', 7, 1, 90, false),
-        ('keep_unsold_photo_days', 90, 7, 730, false),
-        ('keep_customer_months', 12, 1, 120, false),
-        ('keep_order_years', 10, 1, 30, false),
-        ('require_approval', 1, NULL, NULL, false),
-        ('allow_manual_payment', 1, NULL, NULL, false);
+      -- Tells the servers what changed, for the pages that are open. PostgreSQL delivers the
+      -- messages at commit, and only once when a transaction repeats one.
+      CREATE FUNCTION announce_change() RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE
+        changed jsonb := to_jsonb(COALESCE(NEW, OLD));
+        shop text := changed->>'shop_id';
+        order_id text := changed->>'order_id';
+      BEGIN
+        IF TG_TABLE_NAME = 'orders' THEN
+          order_id := changed->>'id';
+        ELSIF TG_TABLE_NAME = 'shops' THEN
+          shop := changed->>'id';
+        ELSIF TG_TABLE_NAME = 'variants' THEN
+          SELECT shop_id INTO shop FROM products WHERE id = (changed->>'product_id')::uuid;
+        END IF;
+        IF shop IS NOT NULL THEN
+          PERFORM pg_notify('changes', 'shop:' || shop);
+          IF TG_ARGV[0] = 'public' THEN
+            PERFORM pg_notify('changes', 'catalog:' || shop);
+          END IF;
+        END IF;
+        IF order_id IS NOT NULL AND TG_TABLE_NAME IN ('orders', 'payments') THEN
+          PERFORM pg_notify('changes', 'order:' || order_id);
+        END IF;
+        RETURN NULL;
+      END $$;
+      CREATE TRIGGER orders_announce AFTER INSERT OR UPDATE OR DELETE ON orders
+        FOR EACH ROW EXECUTE FUNCTION announce_change();
+      CREATE TRIGGER payments_announce AFTER INSERT OR UPDATE OR DELETE ON payments
+        FOR EACH ROW EXECUTE FUNCTION announce_change();
+      CREATE TRIGGER notifications_announce AFTER INSERT OR UPDATE OR DELETE ON notifications
+        FOR EACH ROW EXECUTE FUNCTION announce_change();
+      CREATE TRIGGER shops_announce AFTER INSERT OR UPDATE OR DELETE ON shops
+        FOR EACH ROW EXECUTE FUNCTION announce_change('public');
+      CREATE TRIGGER products_announce AFTER INSERT OR UPDATE OR DELETE ON products
+        FOR EACH ROW EXECUTE FUNCTION announce_change('public');
+      CREATE TRIGGER variants_announce AFTER INSERT OR UPDATE OR DELETE ON variants
+        FOR EACH ROW EXECUTE FUNCTION announce_change('public');
+      CREATE TRIGGER lives_announce AFTER INSERT OR UPDATE OR DELETE ON lives
+        FOR EACH ROW EXECUTE FUNCTION announce_change('public');
+      CREATE TRIGGER delivery_zones_announce AFTER INSERT OR UPDATE OR DELETE ON delivery_zones
+        FOR EACH ROW EXECUTE FUNCTION announce_change('public');
+      CREATE TRIGGER payment_methods_announce AFTER INSERT OR UPDATE OR DELETE ON payment_methods
+        FOR EACH ROW EXECUTE FUNCTION announce_change('public');
+
+      INSERT INTO platform_settings (key, value) VALUES
+        ('hold_minutes', 10),
+        ('answer_hours', 3),
+        ('block_after', 2),
+        ('preorder_days', 10),
+        ('max_quantity', 5),
+        ('delivery_reminder_days', 2),
+        ('delivery_fee', 1500),
+        ('keep_expired_days', 7),
+        ('keep_unsold_photo_days', 90),
+        ('keep_customer_months', 12),
+        ('keep_order_years', 10),
+        ('require_approval', 1),
+        ('allow_wave', 1),
+        ('allow_orange_money', 1),
+        ('allow_yas', 1),
+        ('allow_other', 1),
+        ('allow_wave_api', 0);
     `);
   }
 
   async down(runner: QueryRunner): Promise<void> {
     await runner.query(`
-      DROP TABLE notifications, payments, orders, lives, variants, products, tours, couriers,
-        delivery_zones, shops, platform_settings, sessions, users;
+      DROP TABLE notifications, payments, orders, lives, variants, products, helpers, payment_methods,
+        delivery_zones, shops, platform_settings, sessions, users CASCADE;
+      DROP FUNCTION announce_change;
     `);
   }
 }

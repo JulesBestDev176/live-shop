@@ -6,7 +6,10 @@ import type { SettingKey } from '../settings/setting-keys.js';
 
 export type Role = 'seller' | 'admin';
 export type ShopStatus = 'pending' | 'active' | 'suspended';
-export type PaymentMode = 'wave' | 'manual';
+/** Who confirms the money: Wave's API, or the seller after looking at her account. */
+export type PaymentProvider = 'wave' | 'manual';
+export const PAYMENT_METHOD_KINDS = ['wave', 'orange_money', 'yas', 'other'] as const;
+export type PaymentMethodKind = (typeof PAYMENT_METHOD_KINDS)[number];
 export type WaveStatus = 'none' | 'connected' | 'rejected';
 export type CancelPolicy = 'never' | 'before_preparation' | 'before_departure';
 export type FeeMode = 'with_order' | 'on_delivery';
@@ -29,7 +32,9 @@ export class User {
 @Entity('sessions')
 export class Session {
   @PrimaryColumn('text') tokenHash: string;
-  @Column('uuid') userId: string;
+  /** One of the two is set. */
+  @Column('uuid', { nullable: true }) userId: string | null;
+  @Column('uuid', { nullable: true }) helperId: string | null;
   @Column('timestamptz') expiresAt: Date;
 }
 
@@ -37,9 +42,6 @@ export class Session {
 export class PlatformSetting {
   @PrimaryColumn('text') key: SettingKey;
   @Column('integer') value: number;
-  @Column('integer', { nullable: true }) min: number | null;
-  @Column('integer', { nullable: true }) max: number | null;
-  @Column('boolean') sellerEditable: boolean;
 }
 
 @Entity('shops')
@@ -52,22 +54,40 @@ export class Shop {
   @Column('text') accentColor: string;
   @Column('text', { nullable: true }) logoKey: string | null;
   @Column('text') status: ShopStatus;
-  @Column('text') paymentMode: PaymentMode;
   @Column('text') waveStatus: WaveStatus;
   /** Never selected by default, so it cannot leak through an API response. */
   @Column('text', { nullable: true, select: false }) waveApiKeyEncrypted: string | null;
   @Column('text', { nullable: true, select: false }) waveWebhookSecretEncrypted: string | null;
   @Column('timestamptz', { nullable: true }) waveRejectedAt: Date | null;
-  @Column('text', { nullable: true }) manualWaveNumber: string | null;
-  @Column('text', { nullable: true }) manualWaveHolder: string | null;
   @Column('jsonb') settingOverrides: Partial<Record<SettingKey, number>>;
   @Column('text') cancelPolicy: CancelPolicy;
   @Column('boolean') acceptLatePayment: boolean;
   @Column('text') feeMode: FeeMode;
   @Column('boolean') pickupEnabled: boolean;
-  @Column('boolean') couriersEnabled: boolean;
   @Column('integer') lastOrderNumber: number;
   @Column('timestamptz') createdAt: Date;
+}
+
+@Entity('helpers')
+export class Helper {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Column('uuid') shopId: string;
+  @Column('text') name: string;
+  @Column('text', { nullable: true }) inviteHash: string | null;
+  @Column('timestamptz', { nullable: true }) inviteExpiresAt: Date | null;
+  @Column('timestamptz', { nullable: true }) joinedAt: Date | null;
+  @Column('timestamptz') createdAt: Date;
+}
+
+@Entity('payment_methods')
+export class PaymentMethod {
+  @PrimaryColumn('uuid') shopId: string;
+  @PrimaryColumn('text') kind: PaymentMethodKind;
+  @Column('text') label: string;
+  @Column('text', { nullable: true }) link: string | null;
+  @Column('text', { nullable: true }) number: string | null;
+  @Column('text', { nullable: true }) holder: string | null;
+  @Column('boolean') enabled: boolean;
 }
 
 @Entity('delivery_zones')
@@ -77,25 +97,6 @@ export class DeliveryZone {
   @Column('text') name: string;
   @Column('integer') fee: number;
   @Column('timestamptz') createdAt: Date;
-}
-
-@Entity('couriers')
-export class Courier {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') shopId: string;
-  @Column('text') name: string;
-  @Column('text') phone: string;
-  @Column('text') areas: string;
-  @Column('boolean') active: boolean;
-  @Column('timestamptz') createdAt: Date;
-}
-
-@Entity('tours')
-export class Tour {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') shopId: string;
-  @Column('uuid') courierId: string;
-  @Column('timestamptz') expiresAt: Date;
 }
 
 @Entity('products')
@@ -164,6 +165,9 @@ export class Order {
 
   @Column('text') customerName: string;
   @Column('text') customerPhone: string;
+  @Column('uuid', { nullable: true }) deviceId: string | null;
+  /** The seller unblocked this person: a payment never found no longer counts. */
+  @Column('boolean') forgiven: boolean;
   @Column('text') method: DeliveryMethod;
   @Column('text') zoneName: string;
   @Column('text') landmark: string;
@@ -177,12 +181,6 @@ export class Order {
   @Column('timestamptz') holdExpiresAt: Date;
   @Column('timestamptz', { nullable: true }) promisedAt: Date | null;
 
-  @Column('uuid', { nullable: true }) courierId: string | null;
-  @Column('uuid', { nullable: true }) tourId: string | null;
-  @Column('text') handoverCode: string;
-  @Column('integer') handoverAttempts: number;
-  @Column('text', { nullable: true }) deliveryProof: 'code' | 'seller' | null;
-  @Column('text', { nullable: true }) deliveryIssue: string | null;
   @Column('timestamptz', { nullable: true }) remindedAt: Date | null;
 
   @Column('timestamptz') createdAt: Date;
@@ -199,13 +197,17 @@ export class Payment {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column('uuid') orderId: string;
   @Column('uuid') shopId: string;
-  @Column('text') provider: PaymentMode;
+  @Column('text') provider: PaymentProvider;
+  @Column('text') method: PaymentMethodKind;
+  @Column('text') methodLabel: string;
   @Column('text') status: PaymentRecordStatus;
   @Column('integer') amount: number;
-  @Column('text', { nullable: true }) waveSessionId: string | null;
   @Column('text', { nullable: true }) launchUrl: string | null;
+  @Column('text', { nullable: true }) payNumber: string | null;
+  @Column('text', { nullable: true }) payHolder: string | null;
+  @Column('text', { nullable: true }) waveSessionId: string | null;
   @Column('text', { nullable: true }) transactionId: string | null;
-  @Column('text', { nullable: true }) manualReference: string | null;
+  @Column('text', { nullable: true }) answeredBy: string | null;
   /** Paid after the reservation ended. */
   @Column('boolean') late: boolean;
   @Column('timestamptz', { nullable: true }) closedAt: Date | null;
@@ -231,12 +233,12 @@ export const ENTITIES = [
   PlatformSetting,
   Shop,
   DeliveryZone,
-  Courier,
-  Tour,
   Product,
   Variant,
   Live,
   Order,
   Payment,
+  PaymentMethod,
+  Helper,
   Notification,
 ];

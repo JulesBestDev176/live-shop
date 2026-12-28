@@ -14,6 +14,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { MAX_SETTING } from '../settings/setting-keys.js';
 import { Trim } from '../infra/phone.js';
 
 export class VariantDto {
@@ -64,7 +65,8 @@ export class SaveProductDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(1, { message: 'Le délai est au moins d’un jour.' })
+  @Max(MAX_SETTING)
   preorderDays?: number | null;
 
   @IsInt()

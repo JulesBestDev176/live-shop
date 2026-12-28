@@ -12,7 +12,9 @@ import {
   Matches,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
+import { PAYMENT_METHOD_KINDS, type PaymentMethodKind } from '../database/entities.js';
 import { PHONE, ToPhone, Trim } from '../infra/phone.js';
 
 export class CreateOrderDto {
@@ -27,6 +29,9 @@ export class CreateOrderDto {
   @IsBoolean() preorder: boolean;
   @IsInt() expectedAmount: number;
 
+  @IsIn(PAYMENT_METHOD_KINDS, { message: 'Choisissez comment payer.' })
+  paymentMethod: PaymentMethodKind;
+
   @Trim()
   @IsString()
   @IsNotEmpty({ message: 'Indiquez votre nom.' })
@@ -39,20 +44,14 @@ export class CreateOrderDto {
 
   /** Absent for a pickup at the shop. */
   @IsOptional() @IsUUID() zoneId?: string;
+}
 
+export class LandmarkDto {
   @Trim() @IsString() @MaxLength(120) landmark: string;
 }
 
-export class ReferenceDto {
-  @Trim()
-  @IsString()
-  @IsNotEmpty({ message: 'Ajoutez la référence pour que la boutique retrouve votre paiement.' })
-  @MaxLength(40)
-  reference: string;
-}
-
-export class AnswerDto {
-  @IsBoolean() received: boolean;
+export class SearchDto {
+  @Trim() @IsString() @MinLength(2) @MaxLength(60) q: string;
 }
 
 export const ORDER_STEPS = ['stock_arrived', 'prepare', 'depart', 'deliver'] as const;
@@ -66,10 +65,10 @@ class OrderIdsDto {
   orderIds: string[];
 }
 
-export class StepDto extends OrderIdsDto {
-  @IsIn(ORDER_STEPS) step: OrderStep;
+export class AnswerDto extends OrderIdsDto {
+  @IsBoolean() received: boolean;
 }
 
-export class AssignDto extends OrderIdsDto {
-  @IsUUID() courierId: string;
+export class StepDto extends OrderIdsDto {
+  @IsIn(ORDER_STEPS) step: OrderStep;
 }

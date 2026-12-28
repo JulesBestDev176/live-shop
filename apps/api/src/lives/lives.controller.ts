@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, Put, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsUUID } from 'class-validator';
-import { MyShop, SellerGuard } from '../auth/auth.guard.js';
+import { HelpersAllowed, MyShop, SellerGuard } from '../auth/auth.guard.js';
 import { Shop } from '../database/entities.js';
 import { LivesService } from './lives.service.js';
 
@@ -18,6 +18,7 @@ export class LivesController {
   constructor(private readonly lives: LivesService) {}
 
   @Get()
+  @HelpersAllowed()
   current(@MyShop() shop: Shop) {
     return this.lives.current(shop);
   }
@@ -31,6 +32,7 @@ export class LivesController {
 
   @Put('featured')
   @HttpCode(204)
+  @HelpersAllowed()
   feature(@MyShop() shop: Shop, @Body() dto: FeatureDto) {
     return this.lives.feature(shop, dto.productId);
   }

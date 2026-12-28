@@ -1,0 +1,83 @@
+app-photo {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  border-radius: 12px;
+}
+.chips.scroll {
+  flex: none;
+  margin-right: -20px;
+  padding-right: 20px;
+}
+.zone {
+  align-items: baseline;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--ink);
+}
+.line {
+  display: block;
+}
+.issue {
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: var(--alert);
+  font-weight: 600;
+}
+.pair {
+  gap: 8px;
+  margin-top: 12px;
+}
+.check {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 2px solid var(--ink);
+}
+.check .pair {
+  margin-top: 0;
+}
+.big {
+  font-size: 18px;
+}
+.due {
+  font-size: 30px;
+  font-weight: 800;
+}
+.courier {
+  width: 100%;
+  min-height: 66px;
+  border-top: 1px solid var(--line);
+}
+
+.pick {
+  width: 100%;
+  border-top: 0;
+}
+.box {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--field);
+  border-radius: 8px;
+}
+.pick[aria-checked='true'] .box {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+.money {
+  text-align: right;
+  white-space: nowrap;
+}
+.money .display {
+  font-size: 18px;
+}
+.actions .pair {
+  margin-top: 0;
+}

@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -16,14 +17,24 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { MyShop, SellerGuard, SignedInGuard, SignedInUser } from '../auth/auth.guard.js';
+import {
+  HelpersAllowed,
+  MyShop,
+  SellerGuard,
+  SignedInGuard,
+  SignedInUser,
+} from '../auth/auth.guard.js';
 import type { CurrentUser } from '../auth/auth.service.js';
-import { DeliveryZone, Shop } from '../database/entities.js';
-import { badRequest } from '../infra/errors.js';
+import {
+  DeliveryZone,
+  PAYMENT_METHOD_KINDS,
+  type PaymentMethodKind,
+  Shop,
+} from '../database/entities.js';
+import { forbidden } from '../infra/errors.js';
 import { RateLimit, RateLimitGuard } from '../infra/rate-limit.guard.js';
 import { MAX_UPLOAD_BYTES, MediaService } from '../media/media.service.js';
-import { SettingsService } from '../settings/settings.service.js';
-import { CreateShopDto, ManualPaymentDto, UpdateShopDto, ZoneDto } from './shops.dto.js';
+import { CreateShopDto, PaymentMethodDto, UpdateShopDto, ZoneDto } from './shops.dto.js';
 import { ShopsService } from './shops.service.js';
 
 @Controller('shops')
@@ -44,17 +55,18 @@ export class SellerShopController {
     @InjectDataSource() private readonly db: DataSource,
     private readonly shops: ShopsService,
     private readonly media: MediaService,
-    private readonly settings: SettingsService,
   ) {}
 
   @Post()
   @UseGuards(SignedInGuard)
   async create(@SignedInUser() user: CurrentUser, @Body() dto: CreateShopDto) {
+    if (user.helper) throw forbidden('OWNER_ONLY', 'Connectez-vous avec votre numéro d’abord.');
     return this.shops.describe(await this.shops.create(user.id, dto.name));
   }
 
   @Get()
   @UseGuards(SellerGuard)
+  @HelpersAllowed()
   read(@MyShop() shop: Shop) {
     return this.shops.describe(shop);
   }
@@ -74,10 +86,24 @@ export class SellerShopController {
     return this.reload(shop.id);
   }
 
-  @Put('manual-payment')
+  @Put('payment-methods/:kind')
   @UseGuards(SellerGuard)
-  async manualPayment(@MyShop() shop: Shop, @Body() dto: ManualPaymentDto) {
-    await this.shops.setManualPayment(shop, dto.number, dto.holder);
+  async savePaymentMethod(
+    @MyShop() shop: Shop,
+    @Param('kind', new ParseEnumPipe(PAYMENT_METHOD_KINDS)) kind: PaymentMethodKind,
+    @Body() dto: PaymentMethodDto,
+  ) {
+    await this.shops.savePaymentMethod(shop, kind, dto);
+    return this.reload(shop.id);
+  }
+
+  @Delete('payment-methods/:kind')
+  @UseGuards(SellerGuard)
+  async deletePaymentMethod(
+    @MyShop() shop: Shop,
+    @Param('kind', new ParseEnumPipe(PAYMENT_METHOD_KINDS)) kind: PaymentMethodKind,
+  ) {
+    await this.shops.deletePaymentMethod(shop, kind);
     return this.reload(shop.id);
   }
 
@@ -96,13 +122,6 @@ export class SellerShopController {
   @HttpCode(204)
   @UseGuards(SellerGuard)
   async saveZone(@MyShop() shop: Shop, @Body() dto: ZoneDto): Promise<void> {
-    const limits = (await this.settings.platform()).delivery_fee;
-    if (dto.fee < limits.min! || dto.fee > limits.max!) {
-      throw badRequest(
-        'SETTING_OUT_OF_RANGE',
-        `Le tarif doit être entre ${limits.min} et ${limits.max} F.`,
-      );
-    }
     await this.db.manager.upsert(DeliveryZone, { shopId: shop.id, ...dto }, ['shopId', 'name']);
     await this.shops.forgetCatalog(shop.slug);
   }

@@ -1,9 +1,9 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomBytes, randomInt } from 'node:crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, MoreThan } from 'typeorm';
 import { ENV, type Env } from '../config/config.module.js';
-import { type Role, Session, User } from '../database/entities.js';
+import { Helper, type Role, Session, User } from '../database/entities.js';
 import { CryptoService, safeEqual } from '../infra/crypto.service.js';
 import { badRequest } from '../infra/errors.js';
 import { RedisService } from '../infra/redis.service.js';
@@ -16,9 +16,24 @@ export const SESSION_DAYS = 30;
 
 export interface CurrentUser {
   id: string;
-  phone: string;
+  phone: string | null;
   role: Role;
+  /** Set when this is a seller's helper, who has no account of their own. */
+  helper: Helper | null;
 }
+
+const asCurrentUser = ({ id, phone, role }: User): CurrentUser => ({
+  id,
+  phone,
+  role,
+  helper: null,
+});
+const asHelper = (helper: Helper): CurrentUser => ({
+  id: helper.id,
+  phone: null,
+  role: 'seller',
+  helper,
+});
 
 @Injectable()
 export class AuthService {
@@ -70,22 +85,53 @@ export class AuthService {
     await this.db.manager.upsert(User, { phone, role }, ['phone']);
     const user = await this.db.manager.findOneByOrFail(User, { phone });
 
-    const token = randomBytes(32).toString('base64url');
-    await this.db.manager.insert(Session, {
-      tokenHash: this.crypto.hash(token),
-      userId: user.id,
-      expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000),
-    });
-    return { token, user: { id: user.id, phone: user.phone, role: user.role } };
+    const token = await this.openSession({ userId: user.id });
+    return { token, user: asCurrentUser(user) };
+  }
+
+  /** Uses up a helper's invitation. The UPDATE decides the winner when two phones open it. */
+  async join(invite: string): Promise<{ token: string; user: CurrentUser }> {
+    const result = await this.db.manager
+      .createQueryBuilder()
+      .update(Helper)
+      .set({ inviteHash: null, inviteExpiresAt: null, joinedAt: () => 'now()' })
+      .where('invite_hash = :hash AND invite_expires_at > now()', {
+        hash: this.crypto.hash(invite),
+      })
+      .returning('id')
+      .execute();
+    const id = (result.raw as { id: string }[])[0]?.id;
+    if (!id) {
+      throw badRequest(
+        'INVITE_EXPIRED',
+        'Ce lien a déjà servi ou n’est plus valable. Demandez-en un autre à la vendeuse.',
+      );
+    }
+    const helper = await this.db.manager.findOneByOrFail(Helper, { id });
+    return { token: await this.openSession({ helperId: id }), user: asHelper(helper) };
   }
 
   async userFromToken(token: string): Promise<CurrentUser | null> {
-    const user = await this.db.manager
-      .createQueryBuilder(User, 'u')
-      .innerJoin(Session, 's', 's.user_id = u.id')
-      .where('s.token_hash = :hash AND s.expires_at > now()', { hash: this.crypto.hash(token) })
-      .getOne();
-    return user && { id: user.id, phone: user.phone, role: user.role };
+    const session = await this.db.manager.findOneBy(Session, {
+      tokenHash: this.crypto.hash(token),
+      expiresAt: MoreThan(new Date()),
+    });
+    if (session?.helperId) {
+      const helper = await this.db.manager.findOneBy(Helper, { id: session.helperId });
+      return helper && asHelper(helper);
+    }
+    const user = session?.userId && (await this.db.manager.findOneBy(User, { id: session.userId }));
+    return user ? asCurrentUser(user) : null;
+  }
+
+  private async openSession(owner: { userId: string } | { helperId: string }): Promise<string> {
+    const token = randomBytes(32).toString('base64url');
+    await this.db.manager.insert(Session, {
+      ...owner,
+      tokenHash: this.crypto.hash(token),
+      expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000),
+    });
+    return token;
   }
 
   async signOut(token: string): Promise<void> {

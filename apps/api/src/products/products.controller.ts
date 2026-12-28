@@ -13,7 +13,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { MyShop, SellerGuard } from '../auth/auth.guard.js';
+import { HelpersAllowed, MyShop, SellerGuard } from '../auth/auth.guard.js';
 import { Shop } from '../database/entities.js';
 import { MAX_UPLOAD_BYTES, MediaService } from '../media/media.service.js';
 import { SaveProductDto } from './products.dto.js';
@@ -28,6 +28,7 @@ export class ProductsController {
   ) {}
 
   @Get()
+  @HelpersAllowed()
   list(@MyShop() shop: Shop, @Query('archived') archived?: string) {
     return this.products.list(shop, archived === 'true');
   }

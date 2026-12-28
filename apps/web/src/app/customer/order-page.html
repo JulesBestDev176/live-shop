@@ -1,0 +1,314 @@
+<main class="phone">
+  @if (order(); as order) {
+    @switch (view()) {
+      @case ('pay_wave') {
+        <app-top-bar title="Paiement" [shop]="order.shop" (back)="toShop()" />
+        <div class="body">
+          <div class="stack">
+            <strong>{{
+              order.item.preorder
+                ? 'Votre précommande est gardée pendant'
+                : 'L’article est réservé
+        pour vous pendant'
+            }}</strong>
+            <span class="display clock" role="timer">{{ clock() }}</span>
+          </div>
+          <h1 class="mid">Validez le paiement dans Wave, puis revenez ici.</h1>
+          <div class="rule"></div>
+          <app-item-line [item]="order.item" />
+          <div class="stack">
+            <div class="between">
+              <span class="muted">{{ feeLabel() }}</span><span>{{ feeText() }}</span>
+            </div>
+            <div class="between">
+              <strong>Total</strong
+              ><strong class="display total">{{ fcfa(order.amountDue) }}</strong>
+            </div>
+          </div>
+          <p class="small muted">
+            Vous payez directement {{ order.shop.name }}. Si le temps s’écoule, rien n’est débité et
+            l’article est remis en vente.
+          </p>
+        </div>
+        <div class="actions">
+          <a class="btn" [href]="order.payment?.launchUrl">Ouvrir Wave</a>
+          <button type="button" class="btn quiet" [disabled]="busy()" (click)="cancel()">
+            Annuler
+          </button>
+        </div>
+      }
+      @case ('pay_manual') {
+        <app-top-bar title="Paiement" [shop]="order.shop" (back)="toShop()" />
+        @if (order.payment; as payment) {
+          <div class="body">
+            <h1>Payez dans {{ payment.methodLabel }}, puis revenez ici.</h1>
+            <div class="stack tight">
+              <div class="number between">
+                <div>
+                  <div class="small muted">Montant à payer à {{ order.shop.name }}</div>
+                  <div class="display due">{{ fcfa(order.amountDue) }}</div>
+                </div>
+                <button type="button" class="btn slim" (click)="copy(order.amountDue)">
+                  {{ copied() === '' + order.amountDue ? 'Copié' : 'Copier' }}
+                </button>
+              </div>
+              @if (payment.number; as number) {
+                <div class="number between">
+                  <div>
+                    <div class="small muted">Numéro {{ payment.methodLabel }}</div>
+                    <div class="display">{{ phoneText(number) }}</div>
+                    @if (payment.holder) {
+                      <div class="small muted">Au nom de {{ payment.holder }}</div>
+                    }
+                  </div>
+                  <button type="button" class="btn slim" (click)="copy(localNumber(number))">
+                    {{ copied() === localNumber(number) ? 'Copié' : 'Copier' }}
+                  </button>
+                </div>
+              }
+            </div>
+            <app-item-line [item]="order.item" />
+            <div class="rule"></div>
+            <div class="timer" role="timer">
+              <span>{{
+                order.item.preorder ? 'Précommande gardée pendant' : 'Réservé pour vous pendant'
+              }}</span>
+              <strong class="display">{{ clock() }}</strong>
+            </div>
+            @if (inApp && payment.launchUrl) {
+              <p class="note">
+                {{ payment.methodLabel }} ne s’ouvre pas ? Touchez le menu en haut de l’écran, puis
+                « Ouvrir dans le navigateur ».
+              </p>
+            }
+          </div>
+          <div class="actions">
+            <p class="small center">Commande validée une fois l’argent reçu.</p>
+            @if (payment.launchUrl && !opened()) {
+              <a class="btn" [href]="payment.launchUrl" (click)="paymentOpened()"
+                >Ouvrir {{ payment.methodLabel }}</a
+              >
+            } @else {
+              <button type="button" class="btn" [disabled]="busy()" (click)="declarePaid()">
+                J’ai payé
+              </button>
+              @if (payment.launchUrl) {
+                <a class="btn quiet" [href]="payment.launchUrl"
+                  >Rouvrir {{ payment.methodLabel }}</a
+                >
+              }
+            }
+            <button type="button" class="link" [disabled]="busy()" (click)="cancel()">
+              Annuler
+            </button>
+          </div>
+        }
+      }
+
+      @case ('checking') {
+        <header class="thanks">
+          <div class="between">
+            <span class="tick"><app-icon name="check" [size]="32" /></span>
+            <app-logo [shop]="order.shop" style="--size: 60px" />
+          </div>
+          <h1>C’est noté, {{ firstName() }}.</h1>
+          <strong
+            >L’article est gardé pour vous. {{ order.shop.name }} valide votre commande dès qu’elle
+            reçoit l’argent.</strong
+          >
+        </header>
+        <div class="body">
+          <app-item-line [item]="order.item" />
+          <div class="between">
+            <span class="muted">Montant annoncé</span><strong>{{ fcfa(order.amountDue) }}</strong>
+          </div>
+          @if (order.method === 'delivery') {
+            <label class="field"
+              >Un repère pour vous trouver (facultatif)
+              <input
+                class="input"
+                maxlength="120"
+                placeholder="Rue, couleur de la porte…"
+                [value]="order.landmark"
+                (change)="saveLandmark($any($event.target).value)"
+              />
+            </label>
+          }
+          <p class="small muted">
+            Vous pouvez retourner au live. Cette page se met à jour dès la confirmation.
+          </p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" (click)="toShop()">Voir les autres articles</button>
+          <ng-container [ngTemplateOutlet]="writeToShop" />
+        </div>
+      }
+
+      @case ('not_found') {
+        <app-top-bar
+          [title]="'Commande nº ' + order.number"
+          [shop]="order.shop"
+          (back)="toShop()"
+        />
+        <div class="body">
+          <h1>{{ order.shop.name }} n’a pas reçu votre paiement.</h1>
+          <p>
+            Si vous avez payé, envoyez-lui votre reçu sur WhatsApp : votre commande peut encore être
+            confirmée.
+          </p>
+          <app-item-line [item]="order.item" />
+          <div class="between">
+            <span class="muted">Montant attendu</span><strong>{{ fcfa(order.amountDue) }}</strong>
+          </div>
+        </div>
+        <div class="actions">
+          <a
+            class="btn"
+            target="_blank"
+            rel="noopener"
+            [href]="
+              whatsappUrl(
+                order.shop.contactPhone,
+                'Bonjour, voici mon reçu pour la commande nº ' + order.number
+              )
+            "
+            >Envoyer mon reçu</a
+          >
+          <button type="button" class="btn quiet" (click)="toShop()">Commander à nouveau</button>
+        </div>
+      }
+
+      @case ('expired') {
+        <app-top-bar title="Paiement" [shop]="order.shop" (back)="toShop()" />
+        <div class="body">
+          <div class="timer"><strong class="display">0:00</strong></div>
+          <h1 class="center">L’article n’est plus réservé.</h1>
+          <p class="center">
+            @if (order.payment?.canDeclareLate) {
+              Vous avez déjà payé ? Dites-le, la boutique vérifiera. Sinon, vous pouvez le réserver
+              à nouveau s’il en reste.
+            } @else {
+              Vous pouvez le réserver à nouveau s’il en reste.
+            }
+          </p>
+          <div class="rule"></div>
+          <app-item-line [item]="order.item" />
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" (click)="toShop()">Réserver à nouveau</button>
+          @if (order.payment?.canDeclareLate) {
+            <button type="button" class="btn quiet" [disabled]="busy()" (click)="declarePaid()">
+              J’ai déjà payé
+            </button>
+          } @else {
+            <ng-container [ngTemplateOutlet]="writeToShop" />
+          }
+        </div>
+      }
+
+      @case ('cancelled') {
+        <app-top-bar
+          [title]="'Commande nº ' + order.number"
+          [shop]="order.shop"
+          (back)="toShop()"
+        />
+        <div class="body">
+          <h1>{{ cancelledTitle() }}</h1>
+          <app-item-line [item]="order.item" />
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" (click)="toShop()">Retour à la boutique</button>
+          <ng-container [ngTemplateOutlet]="writeToShop" />
+        </div>
+      }
+      @case ('thanks') {
+        <header class="thanks">
+          <div class="between">
+            <span class="tick"><app-icon name="check" [size]="32" /></span>
+            <app-logo [shop]="order.shop" style="--size: 60px" />
+          </div>
+          <h1>Paiement confirmé, merci {{ firstName() }}.</h1>
+          <strong>Commande nº {{ order.number }}</strong>
+        </header>
+        <div class="body">
+          <app-item-line [item]="order.item" />
+          <div class="rule"></div>
+          <div class="stack">
+            <div class="between">
+              <span class="muted">{{ feeLabel() }}</span><strong>{{ delay() }}</strong>
+            </div>
+            <div class="between">
+              <span class="muted">Total payé</span><strong>{{ fcfa(order.amountDue) }}</strong>
+            </div>
+            @if (order.landmark) {
+              <div class="between">
+                <span class="muted">Repère</span><strong class="right">{{ order.landmark }}</strong>
+              </div>
+            }
+          </div>
+          <p class="small muted">
+            {{ order.shop.name }} est prévenue. Vous pouvez suivre votre commande à tout moment avec
+            ce même lien.
+          </p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" (click)="track()">Suivre ma commande</button>
+          <button type="button" class="btn quiet" (click)="toShop()">Continuer mes achats</button>
+        </div>
+      }
+      @case ('tracking') {
+        <app-top-bar
+          [title]="'Commande nº ' + order.number"
+          [shop]="order.shop"
+          (back)="toShop()"
+        />
+        <div class="body">
+          <h1>{{ trackingTitle() }}</h1>
+          @if (order.fulfillmentStatus === 'awaiting_stock' && promised()) {
+            <p>Promise au plus tard le {{ promised() }}.</p>
+          }
+          <ol class="steps">
+            @for (step of steps(); track step.label) {
+              <li [class.done]="step.at">
+                <span class="mark">
+                  @if (step.at) {
+                    <app-icon name="check" [size]="16" />
+                  }
+                </span>
+                <span class="grow">{{ step.label }}</span>
+                <span class="tiny muted">{{ step.time }}</span>
+              </li>
+            }
+          </ol>
+
+          <div class="rule"></div>
+          <app-item-line [item]="order.item" />
+        </div>
+        <div class="actions">
+          <ng-container [ngTemplateOutlet]="writeToShop" />
+          @if (order.canCancel) {
+            <button type="button" class="link" [disabled]="busy()" (click)="cancelPaid()">
+              Annuler et être remboursée
+            </button>
+          }
+        </div>
+      }
+    }
+
+    <ng-template #writeToShop>
+      <a
+        class="btn quiet"
+        target="_blank"
+        rel="noopener"
+        [href]="whatsappUrl(order.shop.contactPhone, 'Bonjour, commande nº ' + order.number)"
+        >Écrire à la boutique</a
+      >
+    </ng-template>
+  } @else if (error(); as message) {
+    <div class="body">
+      <h1>{{ message }}</h1>
+    </div>
+  } @else {
+    <div class="body muted" role="status">Chargement de votre commande…</div>
+  }
+</main>

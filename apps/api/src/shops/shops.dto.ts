@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -6,6 +7,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUrl,
   Matches,
   Max,
   MaxLength,
@@ -24,11 +26,24 @@ export class CreateShopDto {
   name: string;
 }
 
+import { MAX_SETTING } from '../settings/setting-keys.js';
+
+/** The seller chooses freely. Only values that mean nothing are refused. */
+const AtLeastOne = () =>
+  applyDecorators(
+    IsOptional(),
+    IsInt({ message: 'Indiquez un nombre entier.' }),
+    Min(1, { message: 'Indiquez un nombre supérieur à zéro.' }),
+    Max(MAX_SETTING, { message: 'Ce nombre est trop grand.' }),
+  );
+
 export class ShopSettingsDto {
-  @IsOptional() @IsInt() hold_minutes?: number;
-  @IsOptional() @IsInt() preorder_days?: number;
-  @IsOptional() @IsInt() max_quantity?: number;
-  @IsOptional() @IsInt() delivery_reminder_days?: number;
+  @AtLeastOne() hold_minutes?: number;
+  @AtLeastOne() answer_hours?: number;
+  @AtLeastOne() block_after?: number;
+  @AtLeastOne() preorder_days?: number;
+  @AtLeastOne() max_quantity?: number;
+  @AtLeastOne() delivery_reminder_days?: number;
 }
 
 export class UpdateShopDto {
@@ -54,7 +69,6 @@ export class UpdateShopDto {
   @IsOptional() @IsBoolean() acceptLatePayment?: boolean;
   @IsOptional() @IsIn(['with_order', 'on_delivery']) feeMode?: FeeMode;
   @IsOptional() @IsBoolean() pickupEnabled?: boolean;
-  @IsOptional() @IsBoolean() couriersEnabled?: boolean;
 
   @IsOptional()
   @ValidateNested()
@@ -62,16 +76,35 @@ export class UpdateShopDto {
   settings?: ShopSettingsDto;
 }
 
-export class ManualPaymentDto {
-  @ToPhone()
-  @Matches(PHONE, { message: 'Ce numéro Wave n’est pas valide.' })
-  number: string;
+/** A link, a number, or both. The service checks that at least one is there. */
+export class PaymentMethodDto {
+  @IsBoolean() enabled: boolean;
 
+  @IsOptional()
   @Trim()
   @IsString()
-  @IsNotEmpty({ message: 'Indiquez le nom affiché dans Wave.' })
+  @MaxLength(30, { message: 'Le nom du moyen de paiement doit contenir 30 caractères au plus.' })
+  label?: string;
+
+  @IsOptional()
+  @Trim()
+  @IsUrl(
+    { protocols: ['https'], require_protocol: true },
+    { message: 'Ce lien n’est pas valide. Il commence par https://' },
+  )
+  @MaxLength(500)
+  link?: string;
+
+  @IsOptional()
+  @ToPhone()
+  @Matches(PHONE, { message: 'Ce numéro n’est pas valide.' })
+  number?: string;
+
+  @IsOptional()
+  @Trim()
+  @IsString()
   @MaxLength(60)
-  holder: string;
+  holder?: string;
 }
 
 export class WaveKeyDto {

@@ -4,7 +4,6 @@ import { DataSource, type EntityManager, IsNull, Not } from 'typeorm';
 import { Live, Order, Product, type Shop, Variant } from '../database/entities.js';
 import { badRequest, notFound } from '../infra/errors.js';
 import { StorageService } from '../infra/storage.service.js';
-import { SettingsService } from '../settings/settings.service.js';
 import { mediaUrl, preorderLeft, presentVariant } from '../shops/shop-presenter.js';
 import { ShopsService } from '../shops/shops.service.js';
 import type { SaveProductDto } from './products.dto.js';
@@ -24,7 +23,6 @@ export class ProductsService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly shops: ShopsService,
-    private readonly settings: SettingsService,
     private readonly storage: StorageService,
   ) {}
 
@@ -42,7 +40,7 @@ export class ProductsService {
   }
 
   async create(shop: Shop, dto: SaveProductDto) {
-    await this.check(dto);
+    this.check(dto);
     const id = await this.db.transaction(async (manager) => {
       await this.lockCodes(manager, shop.id);
       const code = nextCode(await this.usedCodes(manager, shop.id));
@@ -61,7 +59,7 @@ export class ProductsService {
 
   async update(shop: Shop, id: string, dto: SaveProductDto) {
     await this.find(shop, id);
-    await this.check(dto);
+    this.check(dto);
     await this.db.transaction(async (manager) => {
       await manager.update(Product, id, this.fields(dto));
       await this.saveVariants(manager, id, dto);
@@ -126,12 +124,11 @@ export class ProductsService {
     };
   }
 
-  private async check(dto: SaveProductDto): Promise<void> {
+  private check(dto: SaveProductDto): void {
     const names = dto.variants.map((v) => `${v.colorName.toLowerCase()}\n${v.size.toLowerCase()}`);
     if (new Set(names).size !== names.length) {
       throw badRequest('DUPLICATE_VARIANT', 'La même couleur et la même taille sont là deux fois.');
     }
-    if (dto.preorderDays) await this.settings.checkPreorderDays(dto.preorderDays);
   }
 
   private async saveVariants(manager: EntityManager, productId: string, dto: SaveProductDto) {

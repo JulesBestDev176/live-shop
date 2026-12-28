@@ -1,14 +1,33 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
-import { Courier, Order, Payment, Shop } from '../database/entities.js';
+import { isUUID } from 'class-validator';
+import type { Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
+import { DataSource, In, Not } from 'typeorm';
+import { ENV, type Env } from '../config/config.module.js';
+import { Order, Payment, Shop } from '../database/entities.js';
 import { CryptoService } from '../infra/crypto.service.js';
 import { conflict, notFound } from '../infra/errors.js';
 import { RateLimit, RateLimitGuard } from '../infra/rate-limit.guard.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { CheckoutService } from './checkout.service.js';
 import { canCustomerCancel, presentForCustomer } from './order-presenter.js';
-import { CreateOrderDto, ReferenceDto } from './orders.dto.js';
+import { CreateOrderDto, LandmarkDto } from './orders.dto.js';
+
+/** Recognises a browser that comes back with another phone number. */
+const DEVICE_COOKIE = 'device';
 
 /** Customers have no account: the signed link of the order is their only key. */
 @Controller('orders')
@@ -19,12 +38,26 @@ export class CustomerOrdersController {
     private readonly checkout: CheckoutService,
     private readonly payments: PaymentsService,
     private readonly crypto: CryptoService,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   @Post()
   @RateLimit('order', 120, 60)
-  create(@Body() dto: CreateOrderDto) {
-    return this.checkout.create(dto);
+  create(
+    @Body() dto: CreateOrderDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const saved = request.cookies?.[DEVICE_COOKIE] as unknown;
+    const device = isUUID(saved) ? (saved as string) : randomUUID();
+    response.cookie(DEVICE_COOKIE, device, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: this.env.production,
+      path: '/api/orders',
+      maxAge: 365 * 86_400_000,
+    });
+    return this.checkout.create(dto, device);
   }
 
   @Get(':token')
@@ -36,12 +69,26 @@ export class CustomerOrdersController {
     return this.present(await this.find(token));
   }
 
-  @Post(':token/reference')
+  /** "J'ai payé": one tap, nothing to type. */
+  @Post(':token/paid')
   @HttpCode(200)
   @RateLimit('order-write', 120, 60)
-  async reference(@Param('token') token: string, @Body() dto: ReferenceDto) {
+  async declarePaid(@Param('token') token: string) {
     const order = await this.find(token);
-    await this.payments.submitReference(order.id, dto.reference.toUpperCase());
+    await this.payments.declarePaid(order.id);
+    return this.present(await this.find(token));
+  }
+
+  /** Asked after the payment, so it never slows the payment down. */
+  @Put(':token/landmark')
+  @RateLimit('order-write', 120, 60)
+  async landmark(@Param('token') token: string, @Body() dto: LandmarkDto) {
+    const order = await this.find(token);
+    await this.db.manager.update(
+      Order,
+      { id: order.id, fulfillmentStatus: Not(In(['on_the_way', 'delivered', 'cancelled'])) },
+      { landmark: dto.landmark },
+    );
     return this.present(await this.find(token));
   }
 
@@ -64,11 +111,10 @@ export class CustomerOrdersController {
   }
 
   private async present(order: Order) {
-    const [shop, payment, courier] = await Promise.all([
+    const [shop, payment] = await Promise.all([
       this.db.manager.findOneByOrFail(Shop, { id: order.shopId }),
       this.db.manager.findOneBy(Payment, { orderId: order.id }),
-      order.courierId ? this.db.manager.findOneBy(Courier, { id: order.courierId }) : null,
     ]);
-    return presentForCustomer(order, shop, payment, courier);
+    return presentForCustomer(order, shop, payment);
   }
 }

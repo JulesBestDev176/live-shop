@@ -1,0 +1,121 @@
+.clock {
+  font-size: 92px;
+  font-weight: 800;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+h1 {
+  font-size: 32px;
+}
+.mid {
+  font-size: 25px;
+}
+.total {
+  font-size: 22px;
+}
+.right {
+  text-align: right;
+}
+.number {
+  padding: 14px 14px 14px 18px;
+  border-radius: 16px;
+  background: var(--photo);
+}
+.number .display {
+  font-size: 26px;
+}
+.number .btn {
+  background: #fff;
+  color: var(--ink);
+}
+.thanks {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 40px 20px 34px;
+  background: var(--accent);
+  color: var(--on);
+}
+.thanks h1 {
+  font-size: 36px;
+}
+.tick {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--on);
+  color: var(--accent);
+}
+.code {
+  font-size: 44px;
+  font-weight: 800;
+}
+.steps li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 30px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.steps li:last-child {
+  padding-bottom: 0;
+}
+.steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 28px;
+  bottom: 0;
+  width: 2px;
+  background: #d5d8de;
+}
+.steps li.done {
+  color: var(--ink);
+  font-weight: 700;
+}
+.mark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--field);
+  border-radius: 50%;
+  color: #fff;
+}
+.done .mark {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.tight {
+  gap: 8px;
+}
+.due {
+  font-weight: 800;
+}
+.number .due {
+  font-size: 40px;
+}
+.center {
+  text-align: center;
+}
+.timer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.timer strong {
+  font-size: 56px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}

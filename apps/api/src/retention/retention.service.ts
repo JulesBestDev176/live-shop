@@ -31,29 +31,31 @@ export class RetentionService {
     await this.db.query('DELETE FROM sessions WHERE expires_at < now()');
     await this.db.query(`DELETE FROM notifications WHERE created_at < now() - interval '90 days'`);
 
-    // A payment still open at Wave may yet turn into money: keep its order.
+    // Kept longer: a payment still open at Wave may yet turn into money, and a false "J'ai payé"
+    // blocks its author until the seller forgives it or the customer data is erased.
     await this.db.query(
       `DELETE FROM orders o
        WHERE o.payment_status IN ('expired', 'cancelled')
          AND o.created_at < now() - make_interval(days => $1)
+         AND (o.submitted_at IS NULL OR o.forgiven OR o.anonymized_at IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.status = 'open')`,
-      [platform.keep_expired_days.value],
+      [platform.keep_expired_days],
     );
 
     await this.db.query(
       `UPDATE orders
-       SET customer_name = 'Cliente', customer_phone = '', landmark = '', anonymized_at = now()
+       SET customer_name = 'Cliente', customer_phone = '', device_id = NULL, landmark = '', anonymized_at = now()
        WHERE anonymized_at IS NULL
          AND created_at < now() - make_interval(months => $1)
          AND payment_status NOT IN ('pending', 'submitted', 'refund_due')`,
-      [platform.keep_customer_months.value],
+      [platform.keep_customer_months],
     );
 
     await this.db.query(
       `DELETE FROM orders
        WHERE created_at < now() - make_interval(years => $1)
          AND payment_status NOT IN ('pending', 'submitted', 'refund_due')`,
-      [platform.keep_order_years.value],
+      [platform.keep_order_years],
     );
 
     const unsold = await this.db.query<{ id: string; photo_key: string }[]>(
@@ -61,7 +63,7 @@ export class RetentionService {
        WHERE p.photo_key IS NOT NULL
          AND p.archived_at < now() - make_interval(days => $1)
          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.product_id = p.id)`,
-      [platform.keep_unsold_photo_days.value],
+      [platform.keep_unsold_photo_days],
     );
     for (const product of unsold) {
       await this.storage.delete(product.photo_key);

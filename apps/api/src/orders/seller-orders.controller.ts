@@ -6,12 +6,13 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
-import { MyShop, SellerGuard } from '../auth/auth.guard.js';
+import { HelperName, HelpersAllowed, MyShop, SellerGuard } from '../auth/auth.guard.js';
 import { Shop } from '../database/entities.js';
 import { PaymentsService } from '../payments/payments.service.js';
-import { AnswerDto, AssignDto, StepDto } from './orders.dto.js';
+import { AnswerDto, SearchDto, StepDto } from './orders.dto.js';
 import { SellerOrdersService } from './seller-orders.service.js';
 
 @Controller('seller/orders')
@@ -23,26 +24,30 @@ export class SellerOrdersController {
   ) {}
 
   @Get()
+  @HelpersAllowed()
   list(@MyShop() shop: Shop) {
     return this.orders.list(shop);
   }
 
+  /** From the money she sees to the order it pays for. */
+  @Get('search')
+  @HelpersAllowed()
+  search(@MyShop() shop: Shop, @Query() { q }: SearchDto) {
+    return this.orders.search(shop, q);
+  }
+
   @Post('step')
   @HttpCode(204)
+  @HelpersAllowed()
   step(@MyShop() shop: Shop, @Body() dto: StepDto) {
     return this.orders.step(shop, dto.orderIds, dto.step);
   }
 
-  @Post('assign')
-  @HttpCode(200)
-  assign(@MyShop() shop: Shop, @Body() dto: AssignDto) {
-    return this.orders.assign(shop, dto.courierId, dto.orderIds);
-  }
-
-  @Post(':id/manual-payment')
+  @Post('payments')
   @HttpCode(204)
-  answer(@MyShop() shop: Shop, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AnswerDto) {
-    return this.payments.answerManual(shop, id, dto.received);
+  @HelpersAllowed()
+  answer(@MyShop() shop: Shop, @HelperName() helper: string | null, @Body() dto: AnswerDto) {
+    return this.payments.answerManual(shop, dto.orderIds, dto.received, helper);
   }
 
   @Post(':id/cancel')

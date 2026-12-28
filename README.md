@@ -1,0 +1,77 @@
+# Boutique live
+
+Vendre pendant un live TikTok : la cliente ouvre le lien de la boutique, choisit la couleur, la
+taille et la quantité, puis paie tout de suite. L'argent va directement à la vendeuse.
+
+- `apps/api` : NestJS, PostgreSQL, Redis, WebSocket, photos sur un stockage S3
+- `apps/web` : Angular, pour la cliente, la vendeuse, son aide et l'administration
+
+## Démarrer
+
+Il faut Node 22.22.3 ou plus récent, et Docker.
+
+```bash
+npm install
+cp apps/api/.env.example apps/api/.env
+docker compose up -d
+npm run migrate
+npm run seed      # boutique de démonstration, facultatif
+npm run dev:api   # dans un terminal
+npm run dev:web   # dans un autre
+```
+
+| Qui            | Adresse                               | Connexion                     |
+| -------------- | ------------------------------------- | ----------------------------- |
+| Cliente        | <http://localhost:4200/b/awa-couture> | aucune                        |
+| Vendeuse       | <http://localhost:4200/connexion>     | 77 000 00 10                  |
+| Administration | <http://localhost:4200/connexion>     | 77 000 00 99 (`ADMIN_PHONES`) |
+
+En développement, le code de connexion s'affiche dans la console de l'API. Le lien Wave de la
+démonstration est faux : remplacez-le par le vôtre pour essayer un vrai paiement.
+
+## Le paiement
+
+1. La vendeuse ajoute ses moyens de paiement : un lien, un QR code ou un numéro (Wave, Orange
+   Money, Mixx by Yas, autre). Aucun accès développeur, aucun agrégateur.
+2. L'article est réservé dès la commande (10 minutes au départ).
+3. La cliente paie, revient et touche « J'ai payé ».
+4. La vendeuse tape le montant reçu ou la fin du numéro, puis confirme la commande trouvée. Elle
+   peut aussi en confirmer plusieurs d'un coup.
+
+Contre les faux « J'ai payé » : aucune alerte, annulation automatique sans argent reçu (3 heures au
+départ), une seule commande en attente pour une nouvelle cliente (trois si elle a déjà payé une
+fois), et blocage d'un numéro après deux faux paiements. La vendeuse règle ces durées librement.
+Si l'argent arrive après l'annulation, la commande reste confirmable.
+
+À savoir : le montant est ajouté au lien Wave avec `?amount=`. Wave ne documente pas ce paramètre.
+S'il est ignoré, la cliente tape le montant affiché.
+
+## Le temps réel
+
+Chaque page ouverte garde un WebSocket sur `/api/ws`. PostgreSQL annonce les changements au moment
+où ils sont enregistrés (`announce_change` dans la migration), et chaque serveur prévient ses
+pages. Après une coupure, la page se reconnecte et relit tout. Sans WebSocket, elle se met à jour
+toutes les 5 secondes.
+
+## Vérifier
+
+```bash
+npm test          # l'API utilise la base boutique_test, qui est vidée
+npm run lint
+npm run build
+```
+
+## Mettre en production
+
+- **Envoi des codes** : l'API refuse de démarrer en production tant qu'aucun service de SMS ou de
+  WhatsApp n'est branché. Ajoutez une classe qui étend `MessageSender`, puis acceptez son nom dans
+  `config/env.ts`.
+- Servez `apps/web/dist/web/browser` et `/api` sur le même domaine, en HTTPS. Le proxy doit laisser
+  passer les WebSocket de `/api/ws` et limiter les connexions par adresse.
+- `TRUST_PROXY` : le nombre de proxys devant l'API.
+- Changez `APP_SECRET` et tous les mots de passe, et sauvegardez PostgreSQL et le stockage.
+- Lancez `npm run migrate:prod -w api` avant chaque nouvelle version.
+
+## Pas encore fait
+
+Les livreurs. Pour l'instant, la vendeuse marque elle-même ses commandes « Livrée ».

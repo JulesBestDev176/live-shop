@@ -1,6 +1,5 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { randomInt } from 'node:crypto';
 import { DataSource, type EntityManager, IsNull } from 'typeorm';
 import { DeliveryZone, Live, Order, Product, Shop, Variant } from '../database/entities.js';
 import { CryptoService } from '../infra/crypto.service.js';
@@ -11,9 +10,9 @@ import { preorderLeft } from '../shops/shop-presenter.js';
 import { ShopsService } from '../shops/shops.service.js';
 import type { CreateOrderDto } from './orders.dto.js';
 import { StockService } from './stock.service.js';
+import { TrustService } from './trust.service.js';
 
-/** Stops one person from emptying a shop with reservations that are never paid. */
-const MAX_UNPAID_PER_PHONE = 3;
+const WAVE_SESSION_MINUTES = 30;
 
 @Injectable()
 export class CheckoutService {
@@ -24,46 +23,42 @@ export class CheckoutService {
     private readonly settings: SettingsService,
     private readonly payments: PaymentsService,
     private readonly crypto: CryptoService,
+    private readonly trust: TrustService,
   ) {}
 
   /** Reserves the units, then opens the payment. Returns the token of the order page. */
-  async create(dto: CreateOrderDto): Promise<{ token: string }> {
+  async create(dto: CreateOrderDto, device: string): Promise<{ token: string }> {
     const known = await this.db.manager.findOneBy(Order, { requestId: dto.requestId });
     if (known) return this.answer(known);
 
     const shop = await this.db.manager.findOneBy(Shop, { slug: dto.shopSlug });
     if (!shop) throw notFound('Cette boutique n’existe pas.');
-    const platform = await this.settings.platform();
-    if (!this.shops.canTakePayments(shop, platform.allow_manual_payment.value === 1)) {
+    const methods = await this.shops.offered(shop);
+    if (!methods.length) {
       throw conflict('SHOP_CLOSED', 'Cette boutique ne prend pas de commande pour le moment.');
     }
-    const rules = this.settings.forShop(shop, platform);
+    const method = methods.find(({ kind }) => kind === dto.paymentMethod);
+    if (!method) {
+      throw conflict(
+        'METHOD_GONE',
+        'Ce moyen de paiement n’est plus proposé. Choisissez-en un autre.',
+      );
+    }
+    const rules = this.settings.forShop(shop, await this.settings.platform());
     if (dto.quantity > rules.max_quantity) {
       throw badRequest('TOO_MANY_ITEMS', `${rules.max_quantity} articles au plus par commande.`);
     }
+    // A payment link made by the Wave API closes by itself after 30 minutes.
+    const holdMinutes =
+      method.provider === 'wave'
+        ? Math.min(rules.hold_minutes, WAVE_SESSION_MINUTES)
+        : rules.hold_minutes;
     const place = await this.destination(shop, dto);
 
     let order: Order;
     try {
       order = await this.db.transaction(async (manager) => {
-        // One request at a time per phone and shop, so the count below cannot be raced.
-        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-          `${shop.id}:${dto.customerPhone}`,
-        ]);
-        const unpaid = await manager.countBy(Order, {
-          shopId: shop.id,
-          customerPhone: dto.customerPhone,
-          paymentStatus: 'pending',
-        });
-        if (unpaid >= MAX_UNPAID_PER_PHONE) {
-          throw new HttpException(
-            {
-              code: 'TOO_MANY_UNPAID',
-              message: 'Payez ou annulez vos commandes en attente avant d’en passer une autre.',
-            },
-            429,
-          );
-        }
+        await this.trust.checkMayOrder(manager, shop, dto.customerPhone, device, rules.block_after);
 
         const { product, variant } = await this.findOnSale(manager, shop.id, dto.variantId);
         const isPreorder = await this.reserve(manager, product, variant, dto);
@@ -94,19 +89,18 @@ export class CheckoutService {
           preorderDays: isPreorder ? (product.preorderDays ?? rules.preorder_days) : null,
           customerName: dto.customerName,
           customerPhone: dto.customerPhone,
+          deviceId: device,
           method: place.method,
           zoneName: place.name,
-          landmark: dto.landmark,
           deliveryFee: place.fee,
           feeMode: shop.feeMode,
           amountDue,
           cancelPolicy: shop.cancelPolicy,
           acceptLatePayment: shop.acceptLatePayment,
-          holdExpiresAt: new Date(Date.now() + rules.hold_minutes * 60_000),
-          handoverCode: String(randomInt(0, 10_000)).padStart(4, '0'),
+          holdExpiresAt: new Date(Date.now() + holdMinutes * 60_000),
         });
         const saved = await manager.findOneByOrFail(Order, { id: identifiers[0]!.id as string });
-        if (shop.paymentMode === 'manual') await this.payments.openManual(manager, saved);
+        if (method.provider === 'manual') await this.payments.openManual(manager, saved, method);
         return saved;
       });
     } catch (error) {
@@ -116,7 +110,7 @@ export class CheckoutService {
       throw error;
     }
 
-    if (shop.paymentMode === 'wave') await this.payments.openWave(order);
+    if (method.provider === 'wave') await this.payments.openWave(order);
     return this.answer(order);
   }
 

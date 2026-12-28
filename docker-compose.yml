@@ -1,0 +1,23 @@
+# Services de développement. Les mots de passe ne servent qu'en local.
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_USER: boutique, POSTGRES_PASSWORD: boutique, POSTGRES_DB: boutique }
+    ports: ['127.0.0.1:5432:5432']
+    volumes:
+      [
+        'postgres:/var/lib/postgresql/data',
+        './docker/test-database.sql:/docker-entrypoint-initdb.d/test.sql:ro',
+      ]
+  redis:
+    image: redis:7
+    ports: ['127.0.0.1:6379:6379']
+  # Stockage des photos, compatible S3. MinIO, R2 ou AWS marchent aussi : seul le .env change.
+  storage:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports: ['127.0.0.1:8333:8333']
+    volumes: ['storage:/data', './docker/s3.json:/etc/seaweedfs/s3.json:ro']
+volumes:
+  postgres:
+  storage:

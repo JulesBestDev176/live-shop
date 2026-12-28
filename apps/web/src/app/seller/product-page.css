@@ -1,0 +1,81 @@
+.top {
+  align-items: flex-start;
+}
+.photo {
+  position: relative;
+  width: 118px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--photo);
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.photo app-photo {
+  height: 108px;
+}
+.photo span {
+  display: block;
+  padding: 10px 4px;
+}
+.photo input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.photo:focus-within {
+  outline: 3px solid var(--ink);
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 4px;
+  text-align: left;
+  font-weight: 600;
+}
+th:first-child {
+  padding-left: 0;
+}
+thead th {
+  font-size: 14px;
+  color: var(--muted);
+}
+.cell {
+  width: 72px;
+  min-width: 62px;
+  text-align: center;
+}
+.name {
+  gap: 8px;
+}
+.pair {
+  gap: 8px;
+}
+.swatch {
+  gap: 8px;
+}
+.end {
+  align-items: flex-end;
+  gap: 8px;
+}
+input[type='color'] {
+  width: 52px;
+  height: 46px;
+  padding: 4px;
+  border: 1.5px solid var(--field);
+  border-radius: 12px;
+  background: #fff;
+}
+.hidden {
+  position: absolute;
+  clip-path: inset(50%);
+}

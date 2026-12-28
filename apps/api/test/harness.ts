@@ -16,6 +16,7 @@ import { PaymentsService } from '../src/payments/payments.service.js';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from './test-env.js';
 
 export const ADMIN_PHONE = '+221770000099';
+export const WAVE_LINK = 'https://pay.wave.com/m/M_test/c/sn/';
 export const WAVE_KEY = `${FAKE_WAVE_KEY_PREFIX}0123456789`;
 
 /** The real app on a real PostgreSQL and Redis. Only Wave, S3 and SMS are replaced. */
@@ -58,10 +59,10 @@ export class Harness {
       .compile();
     this.app = module.createNestApplication<NestExpressApplication>({
       rawBody: true,
-      logger: ['fatal'],
+      logger: ['fatal', 'error'],
     });
     setupApp(this.app);
-    await this.app.init();
+    await this.app.listen(0);
     this.db = this.app.get<DataSource>(getDataSourceToken());
     this.payments = this.app.get(PaymentsService);
     this.scheduler = this.app.get(OrdersScheduler);
@@ -77,6 +78,7 @@ export class Harness {
     await this.app.get(RedisService).client.flushdb();
     await this.db.query('TRUNCATE users, shops, orders CASCADE');
     await this.db.query(`UPDATE platform_settings SET value = 0 WHERE key = 'require_approval'`);
+    await this.db.query(`UPDATE platform_settings SET value = 1 WHERE key LIKE 'allow_%'`);
   }
 
   async stop(): Promise<void> {
@@ -96,8 +98,11 @@ export class Harness {
     await this.http.post('/api/auth/code').send({ phone }).expect(204);
     const code = /\d{6}/.exec(this.messages.findLast((m) => m.phone === phone)!.text)![0];
     const reply = await this.http.post('/api/auth/sign-in').send({ phone, code }).expect(200);
-    const cookie = reply.get('Set-Cookie')![0]!.split(';')[0]!;
-    return new Person(this, cookie);
+    return this.personFrom(reply);
+  }
+
+  personFrom(reply: request.Response): Person {
+    return new Person(this, reply.get('Set-Cookie')![0]!.split(';')[0]!);
   }
 
   /** A shop ready to sell: one zone at 1 000 F, one product at 12 500 F. */
@@ -105,7 +110,12 @@ export class Harness {
     const seller = await this.signIn();
     const shop = await seller.post('/seller/shop', { name: 'Awa Couture' }, 201);
     if (options.payment === 'manual') {
-      await seller.put('/seller/shop/manual-payment', {
+      await seller.put('/seller/shop/payment-methods/wave', {
+        enabled: true,
+        link: WAVE_LINK,
+      });
+      await seller.put('/seller/shop/payment-methods/orange_money', {
+        enabled: true,
         number: '770000010',
         holder: 'Awa Ndiaye',
       });
@@ -161,7 +171,7 @@ export interface ShopOptions {
 export class Person {
   constructor(
     private readonly harness: Harness,
-    private readonly cookie: string,
+    readonly cookie: string,
   ) {}
 
   get(path: string, status = 200) {
@@ -173,12 +183,15 @@ export class Person {
   put(path: string, body: object, status = 200) {
     return this.send('put', path, body, status);
   }
+  delete(path: string, status = 204) {
+    return this.send('delete', path, undefined, status);
+  }
   patch(path: string, body: object, status = 200) {
     return this.send('patch', path, body, status);
   }
 
   private async send(
-    method: 'get' | 'post' | 'put' | 'patch',
+    method: 'get' | 'post' | 'put' | 'patch' | 'delete',
     path: string,
     body: object | undefined,
     status: number,
@@ -214,10 +227,10 @@ export class TestShop {
       quantity: 1,
       preorder: false,
       expectedAmount: 13500,
+      paymentMethod: 'wave',
       customerName: 'Mariama Sow',
       customerPhone: this.harness.nextPhone(),
       zoneId: this.zoneId,
-      landmark: 'Rue 22',
       ...changes,
     });
   }

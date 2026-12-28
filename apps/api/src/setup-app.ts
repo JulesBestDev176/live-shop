@@ -1,5 +1,6 @@
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { WsAdapter } from '@nestjs/platform-ws';
 import type { ValidationError } from 'class-validator';
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
@@ -21,6 +22,7 @@ export function setupApp(app: NestExpressApplication): void {
   const env = app.get<Env>(ENV);
   app.set('trust proxy', env.trustProxy);
   app.setGlobalPrefix('api');
+  app.useWebSocketAdapter(new WsAdapter(app));
   app.use(helmet());
   app.use(cookieParser());
   // Together with the SameSite cookie, stops other sites from acting for a signed-in person.

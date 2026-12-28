@@ -1,14 +1,16 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, type EntityManager, Not } from 'typeorm';
+import { DataSource, type EntityManager, In } from 'typeorm';
 import { ENV, type Env } from '../config/config.module.js';
 import { Order, Payment, Shop } from '../database/entities.js';
 import { CryptoService } from '../infra/crypto.service.js';
 import { badRequest, conflict } from '../infra/errors.js';
 import { RedisService } from '../infra/redis.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { canDeclareLate } from '../orders/order-presenter.js';
 import { StockService } from '../orders/stock.service.js';
 import { SettingsService } from '../settings/settings.service.js';
+import { linkWithAmount, METHOD_LABELS, type OfferedMethod } from '../shops/payment-methods.js';
 import { ShopsService } from '../shops/shops.service.js';
 import { WaveClient, WaveKeyRejectedError, type WaveSession } from './wave.client.js';
 
@@ -67,6 +69,8 @@ export class PaymentsService {
         orderId: order.id,
         shopId: order.shopId,
         provider: 'wave',
+        method: 'wave',
+        methodLabel: METHOD_LABELS.wave,
         amount: order.amountDue,
         waveSessionId: session.id,
         launchUrl: session.wave_launch_url,
@@ -82,11 +86,16 @@ export class PaymentsService {
     }
   }
 
-  async openManual(manager: EntityManager, order: Order): Promise<void> {
+  async openManual(manager: EntityManager, order: Order, method: OfferedMethod): Promise<void> {
     await manager.insert(Payment, {
       orderId: order.id,
       shopId: order.shopId,
       provider: 'manual',
+      method: method.kind,
+      methodLabel: method.label,
+      launchUrl: method.link && linkWithAmount(method.link, order.amountDue),
+      payNumber: method.number,
+      payHolder: method.holder,
       amount: order.amountDue,
     });
   }
@@ -161,7 +170,11 @@ export class PaymentsService {
   }
 
   /** The seller found the money, or Wave confirmed it. */
-  async settle(orderId: string, transactionId: string | null): Promise<void> {
+  async settle(
+    orderId: string,
+    transactionId: string | null,
+    helper: string | null = null,
+  ): Promise<void> {
     const outcome = await this.db.transaction(async (manager) => {
       const order = await this.lockOrder(manager, orderId);
       const waiting = order.paymentStatus === 'pending' || order.paymentStatus === 'submitted';
@@ -169,20 +182,18 @@ export class PaymentsService {
       if (!waiting && !tooLate) return 'already_settled';
 
       const now = new Date();
-      let accepted = waiting;
       // The customer changed their mind on a cancelled order: refund, never revive it.
-      if (order.paymentStatus === 'expired' && order.acceptLatePayment) {
-        accepted = order.isPreorder
-          ? await this.stock.takePreorder(manager, order.productId, order.quantity)
-          : await this.stock.takeStock(manager, order.variantId, order.quantity);
-      }
+      const accepted =
+        order.paymentStatus !== 'cancelled' &&
+        (order.holdsStock || (await this.takeAgain(manager, order)));
       await manager.update(
         Payment,
         { orderId },
         {
           status: accepted ? 'succeeded' : 'refund_due',
           transactionId,
-          late: tooLate,
+          answeredBy: helper,
+          ...(tooLate && { late: true }),
           completedAt: now,
         },
       );
@@ -198,7 +209,6 @@ export class PaymentsService {
         paymentStatus: 'paid',
         paidAt: now,
         holdsStock: true,
-        remindedAt: null, // The one about checking the payment does not count for delivery.
         fulfillmentStatus: order.isPreorder ? 'awaiting_stock' : 'to_prepare',
         promisedAt: order.isPreorder
           ? new Date(now.getTime() + (order.preorderDays ?? 0) * 86_400_000)
@@ -216,61 +226,81 @@ export class PaymentsService {
     if (outcome === 'refund') await this.refund(orderId);
   }
 
-  /** Manual mode: the customer says the money was sent. The hold then waits for the seller. */
-  async submitReference(orderId: string, reference: string): Promise<void> {
+  /**
+   * The customer says the money was sent. The units then wait for the seller, for as long as she
+   * chose. No notification: people also say it without paying, and she starts from her money.
+   */
+  async declarePaid(orderId: string): Promise<void> {
+    const platform = await this.settings.platform();
     await this.db.transaction(async (manager) => {
       const order = await this.lockOrder(manager, orderId);
-      if (order.paymentStatus !== 'pending') {
+      if (order.paymentStatus === 'submitted') return; // A second tap.
+      const payment = await manager.findOneByOrFail(Payment, { orderId });
+      const shop = await manager.findOneByOrFail(Shop, { id: order.shopId });
+      const { answer_hours: answerHours } = this.settings.forShop(shop, platform);
+      if (payment.provider !== 'manual') throw badRequest('NOT_MANUAL', 'Payez avec le lien Wave.');
+      const late = canDeclareLate(order, payment);
+      if (order.paymentStatus !== 'pending' && !late) {
         throw conflict('ORDER_CHANGED', 'Cette commande a changé. Rechargez la page.');
       }
-      const payment = await manager.findOneByOrFail(Payment, { orderId });
-      if (payment.provider !== 'manual') throw badRequest('NOT_MANUAL', 'Payez avec le lien Wave.');
-      const reused = await manager.existsBy(Payment, {
-        shopId: order.shopId,
-        manualReference: reference,
-        id: Not(payment.id),
-      });
-      if (reused) {
-        throw conflict('REFERENCE_USED', 'Cette référence a déjà servi pour une autre commande.');
-      }
-      const now = new Date();
-      await manager.update(Payment, payment.id, {
-        status: 'submitted',
-        manualReference: reference,
-      });
+      // Late and sold out: the seller still has to look, because the money may need a refund.
+      const holdsStock = order.holdsStock || (await this.takeAgain(manager, order));
+      await manager.update(Payment, payment.id, { status: 'submitted', late });
       await manager.update(Order, orderId, {
         paymentStatus: 'submitted',
-        submittedAt: now,
-        remindedAt: null,
+        holdsStock,
+        submittedAt: new Date(),
+        holdExpiresAt: new Date(Date.now() + answerHours * 3_600_000),
       });
-      await this.notifications.notify(
-        order.shopId,
-        'payment_to_check',
-        `${order.customerName} dit avoir payé ${order.amountDue} F, référence ${reference}`,
-        orderId,
-        manager,
-      );
     });
   }
 
-  async answerManual(shop: Shop, orderId: string, received: boolean): Promise<void> {
-    const order = await this.db.manager.findOneBy(Order, { id: orderId, shopId: shop.id });
-    if (order?.paymentStatus !== 'submitted') {
-      throw conflict('ORDER_CHANGED', 'Ce paiement a déjà reçu une réponse.');
+  /** The seller's answer for one or many orders. Those already answered are left as they are. */
+  async answerManual(
+    shop: Shop,
+    orderIds: string[],
+    received: boolean,
+    helper: string | null,
+  ): Promise<void> {
+    const orders = await this.db.manager
+      .createQueryBuilder(Order, 'o')
+      .innerJoin(Payment, 'p', `p.order_id = o.id AND p.provider = 'manual'`)
+      .where('o.id IN (:...orderIds) AND o.shop_id = :shopId', { orderIds, shopId: shop.id })
+      .andWhere('o.payment_status IN (:...statuses)', {
+        // The money can be seen before the customer says so, or found after the wait.
+        statuses: received ? ['submitted', 'pending', 'expired'] : ['submitted'],
+      })
+      .getMany();
+    for (const { id } of orders) {
+      if (received) await this.settle(id, null, helper);
+      else await this.giveUp(id, helper);
     }
-    if (received) return this.settle(orderId, null);
+  }
 
-    const holdMinutes = this.settings.forShop(shop, await this.settings.platform()).hold_minutes;
+  /**
+   * The seller does not wait for the end of the delay. The units go back on sale at once, and
+   * the order can still be confirmed if the money turns up.
+   */
+  private async giveUp(orderId: string, helper: string | null): Promise<void> {
     await this.db.transaction(async (manager) => {
-      const locked = await this.lockOrder(manager, orderId);
-      if (locked.paymentStatus !== 'submitted') return;
-      // Back to a normal reservation: the customer has that long to send the right reference.
+      const order = await this.lockOrder(manager, orderId);
+      if (order.paymentStatus !== 'submitted') return;
+      await this.stock.release(manager, order);
       await manager.update(Order, orderId, {
-        paymentStatus: 'pending',
-        holdExpiresAt: new Date(Date.now() + holdMinutes * 60_000),
+        paymentStatus: 'expired',
+        holdsStock: false,
+        forgiven: true, // Her choice, not proof of a false payment.
       });
-      await manager.update(Payment, { orderId }, { status: 'not_found', manualReference: null });
+      await manager.update(Payment, { orderId }, { status: 'not_found', answeredBy: helper });
     });
+  }
+
+  /** Tries to reserve the units again for an order whose reservation ended. */
+  private async takeAgain(manager: EntityManager, order: Order): Promise<boolean> {
+    if (!order.acceptLatePayment) return false;
+    return order.isPreorder
+      ? this.stock.takePreorder(manager, order.productId, order.quantity)
+      : this.stock.takeStock(manager, order.variantId, order.quantity);
   }
 
   /**
@@ -357,14 +387,21 @@ export class PaymentsService {
   private async dropUnpaid(orderId: string, status: 'expired' | 'cancelled'): Promise<void> {
     await this.db.transaction(async (manager) => {
       const order = await this.lockOrder(manager, orderId);
-      if (order.paymentStatus !== 'pending') return;
+      const { paymentStatus, holdExpiresAt } = order;
+      if (paymentStatus !== 'pending' && paymentStatus !== 'submitted') return;
+      // "J'ai payé" gave it more time while this was starting.
+      if (status === 'expired' && holdExpiresAt > new Date()) return;
       await this.stock.release(manager, order);
       await manager.update(Order, orderId, {
         paymentStatus: status,
         holdsStock: false,
         ...(status === 'cancelled' && { cancelledAt: new Date() }),
       });
-      await manager.update(Payment, { orderId, provider: 'manual' }, { status: 'closed' });
+      await manager.update(
+        Payment,
+        { orderId, provider: 'manual', status: In(['open', 'submitted']) },
+        { status: 'closed', closedAt: new Date() },
+      );
     });
   }
 
@@ -397,7 +434,7 @@ export class PaymentsService {
       await this.notifications.notify(
         shopId,
         'wave_rejected',
-        'Wave refuse votre clé. Vos clientes ne peuvent plus payer : reliez votre compte à nouveau.',
+        'Wave refuse votre clé. Reliez votre compte à nouveau pour la confirmation automatique.',
       );
     }
   }

@@ -1,24 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, In, MoreThan } from 'typeorm';
-import {
-  Courier,
-  type FulfillmentStatus,
-  Order,
-  Payment,
-  type Shop,
-  Tour,
-} from '../database/entities.js';
-import { CryptoService } from '../infra/crypto.service.js';
-import { badRequest, conflict, notFound } from '../infra/errors.js';
+import { DataSource, In } from 'typeorm';
+import { type FulfillmentStatus, Order, Payment, type Shop } from '../database/entities.js';
+import { notFound } from '../infra/errors.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { presentForSeller } from './order-presenter.js';
 import type { OrderStep } from './orders.dto.js';
+import { TrustService } from './trust.service.js';
 
-const TOUR_HOURS = 48;
 const DONE_SHOWN = 100;
+const SEARCH_SHOWN = 20;
 
-/** From which states each step is possible. Without a courier the seller walks them alone. */
+/** From which states each step is possible. */
 const STEPS: Record<OrderStep, { from: FulfillmentStatus[]; pickupFrom?: FulfillmentStatus[] }> = {
   stock_arrived: { from: ['awaiting_stock'] },
   prepare: { from: ['to_prepare'] },
@@ -34,17 +27,20 @@ export class SellerOrdersService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly payments: PaymentsService,
-    private readonly crypto: CryptoService,
+    private readonly trust: TrustService,
   ) {}
 
-  /** Everything the seller still has to handle, then the last deliveries. */
+  /**
+   * Everything the seller still has to handle, then the last deliveries. Reservations are part
+   * of it: she may see the money before the customer taps "J'ai payé".
+   */
   async list(shop: Shop) {
     const query = () =>
       this.db.manager.createQueryBuilder(Order, 'o').where('o.shop_id = :id', { id: shop.id });
     const [open, done] = await Promise.all([
       query()
         .andWhere(
-          `(o.payment_status IN ('submitted', 'refund_due')
+          `(o.payment_status IN ('pending', 'submitted', 'refund_due')
             OR (o.payment_status = 'paid' AND o.fulfillment_status <> 'delivered'))`,
         )
         .orderBy('o.created_at', 'DESC')
@@ -56,18 +52,54 @@ export class SellerOrdersService {
         .take(DONE_SHOWN)
         .getMany(),
     ]);
-    const orders = [...open, ...done];
+    return this.present(shop, [...open, ...done]);
+  }
+
+  /**
+   * Finds the order behind some money: by the start of the amount, by the end of the phone number, or by name.
+   * Expired orders are included, because money can be found after the wait.
+   */
+  async search(shop: Shop, text: string) {
+    const digits = text.replace(/\D/g, '');
+    const query = this.db.manager
+      .createQueryBuilder(Order, 'o')
+      .where('o.shop_id = :id', { id: shop.id })
+      .andWhere(`o.payment_status IN ('submitted', 'pending', 'expired')`);
+    if (digits && !/\p{L}/u.test(text)) {
+      query.andWhere('(o.amount_due::text LIKE :start OR o.customer_phone LIKE :end)', {
+        start: `${digits}%`,
+        end: `%${digits}`,
+      });
+    } else {
+      query.andWhere('strpos(lower(o.customer_name), lower(:text)) > 0', { text });
+    }
+    const orders = await query
+      .orderBy(`array_position(ARRAY['submitted', 'pending', 'expired'], o.payment_status)`)
+      .addOrderBy('o.created_at', 'DESC')
+      .limit(SEARCH_SHOWN)
+      .getMany();
+    return this.present(shop, orders);
+  }
+
+  private async present(shop: Shop, orders: Order[]) {
     if (!orders.length) return [];
-    const courierIds = orders.flatMap((order) => (order.courierId ? [order.courierId] : []));
-    const [payments, couriers] = await Promise.all([
+    const unpaid = orders.filter((order) => !order.paidAt);
+    const [payments, known] = await Promise.all([
       this.db.manager.findBy(Payment, { orderId: In(orders.map((order) => order.id)) }),
-      this.db.manager.findBy(Courier, { id: In(courierIds) }),
+      this.trust.knownPhones(
+        shop.id,
+        unpaid.map((order) => order.customerPhone),
+      ),
     ]);
     const paymentOf = new Map(payments.map((payment) => [payment.orderId, payment]));
-    const courierOf = new Map(couriers.map((courier) => [courier.id, courier]));
-    return orders.map((order) =>
-      presentForSeller(order, paymentOf.get(order.id), courierOf.get(order.courierId ?? '')),
-    );
+    return orders
+      .map((order) =>
+        presentForSeller(order, paymentOf.get(order.id), known.has(order.customerPhone)),
+      )
+      .filter(
+        (order) =>
+          order.provider === 'manual' || !['pending', 'expired'].includes(order.paymentStatus),
+      );
   }
 
   /** Orders that already moved on are left alone: two taps on a slow network are harmless. */
@@ -81,16 +113,11 @@ export class SellerOrdersService {
         fulfillmentStatus: 'on_the_way' as const,
         preparedAt: () => 'coalesce(prepared_at, now())',
         departedAt: now,
-        deliveryIssue: null,
-        courierId: null,
-        tourId: null,
       },
       deliver: {
         fulfillmentStatus: 'delivered' as const,
         preparedAt: () => 'coalesce(prepared_at, now())',
         deliveredAt: now,
-        deliveryProof: 'seller' as const,
-        deliveryIssue: null,
       },
     }[step];
 
@@ -111,61 +138,6 @@ export class SellerOrdersService {
         changes,
       );
     }
-  }
-
-  /** Gives orders to a courier and returns the private link of the tour. */
-  async assign(shop: Shop, courierId: string, orderIds: string[]) {
-    if (!shop.couriersEnabled) {
-      throw badRequest('COURIERS_OFF', 'Activez d’abord les livreurs dans les réglages.');
-    }
-    const courier = await this.db.manager.findOneBy(Courier, {
-      id: courierId,
-      shopId: shop.id,
-      active: true,
-    });
-    if (!courier) throw notFound('Ce livreur n’existe pas.');
-
-    return this.db.transaction(async (manager) => {
-      const expiresAt = new Date(Date.now() + TOUR_HOURS * 3_600_000);
-      const open = await manager.findOne(Tour, {
-        where: { courierId, expiresAt: MoreThan(new Date()) },
-        order: { expiresAt: 'DESC' },
-      });
-      let tourId = open?.id;
-      if (tourId) await manager.update(Tour, tourId, { expiresAt });
-      else {
-        const { identifiers } = await manager.insert(Tour, {
-          shopId: shop.id,
-          courierId,
-          expiresAt,
-        });
-        tourId = identifiers[0]!.id as string;
-      }
-      const { affected } = await manager.update(
-        Order,
-        {
-          id: In(orderIds),
-          shopId: shop.id,
-          paymentStatus: 'paid',
-          method: 'delivery',
-          fulfillmentStatus: In(['to_prepare', 'prepared']),
-        },
-        {
-          courierId,
-          tourId,
-          fulfillmentStatus: 'on_the_way',
-          preparedAt: () => 'coalesce(prepared_at, now())',
-          departedAt: () => 'now()',
-          deliveryIssue: null,
-          handoverAttempts: 0,
-        },
-      );
-      if (!affected) throw conflict('ORDER_CHANGED', 'Ces commandes ne sont plus à livrer.');
-      return {
-        courier: { name: courier.name, phone: courier.phone },
-        path: `/t/${this.crypto.signLink('tour', tourId)}`,
-      };
-    });
   }
 
   async cancel(shop: Shop, orderId: string): Promise<void> {

@@ -73,14 +73,14 @@ describe('Stock', () => {
     expect(await h.stockOf(shop.variantId)).toBe(6);
   });
 
-  it('limits unpaid reservations per phone', async () => {
+  it('allows a new customer one reservation at a time', async () => {
     const shop = await h.openShop({ stock: 10 });
     const customerPhone = h.nextPhone();
     const replies = await Promise.all(
       Array.from({ length: 8 }, () => shop.order({ customerPhone })),
     );
-    expect(replies.filter((r) => r.status === 201)).toHaveLength(3);
-    expect(await h.stockOf(shop.variantId)).toBe(7);
+    expect(replies.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(await h.stockOf(shop.variantId)).toBe(9);
   });
 
   it('refuses a price that changed since the page was loaded', async () => {

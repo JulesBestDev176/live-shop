@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, LessThan } from 'typeorm';
+import { DataSource, In, LessThan } from 'typeorm';
 import { Order, Shop } from '../database/entities.js';
 import { RedisService } from '../infra/redis.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -42,7 +42,7 @@ export class OrdersScheduler {
 
   async expireReservations(): Promise<void> {
     const due = await this.db.manager.find(Order, {
-      where: { paymentStatus: 'pending', holdExpiresAt: LessThan(new Date()) },
+      where: { paymentStatus: In(['pending', 'submitted']), holdExpiresAt: LessThan(new Date()) },
       select: { id: true },
       order: { holdExpiresAt: 'ASC' },
       take: 200,
@@ -65,25 +65,16 @@ export class OrdersScheduler {
     const candidates = await this.db.manager
       .createQueryBuilder(Order, 'o')
       .where('o.reminded_at IS NULL')
-      .andWhere(
-        `((o.payment_status = 'submitted'
-             AND o.submitted_at < now() - make_interval(mins => :manualMinutes))
-          OR (o.payment_status = 'paid'
-             AND o.fulfillment_status IN ('to_prepare', 'prepared', 'on_the_way')
-             AND o.paid_at < now() - interval '1 day'))`,
-        { manualMinutes: platform.manual_reminder_minutes.value },
-      )
+      .andWhere(`o.payment_status = 'paid' AND o.paid_at < now() - interval '1 day'`)
+      .andWhere(`o.fulfillment_status IN ('to_prepare', 'prepared', 'on_the_way')`)
       .take(500)
       .getMany();
 
     for (const order of candidates) {
-      const waitingCheck = order.paymentStatus === 'submitted';
-      if (!waitingCheck) {
-        const shop = await this.db.manager.findOneByOrFail(Shop, { id: order.shopId });
-        const days = this.settings.forShop(shop, platform).delivery_reminder_days;
-        const since = order.isPreorder ? (order.promisedAt ?? order.paidAt!) : order.paidAt!;
-        if (Date.now() - since.getTime() < days * 86_400_000) continue;
-      }
+      const shop = await this.db.manager.findOneByOrFail(Shop, { id: order.shopId });
+      const days = this.settings.forShop(shop, platform).delivery_reminder_days;
+      const since = order.isPreorder ? (order.promisedAt ?? order.paidAt!) : order.paidAt!;
+      if (Date.now() - since.getTime() < days * 86_400_000) continue;
       const { affected } = await this.db.manager
         .createQueryBuilder()
         .update(Order)
@@ -94,9 +85,7 @@ export class OrdersScheduler {
       await this.notifications.notify(
         order.shopId,
         'reminder',
-        waitingCheck
-          ? `Le paiement de ${order.customerName} attend votre réponse`
-          : `La commande nº ${order.number} de ${order.customerName} n’est pas encore livrée`,
+        `La commande nº ${order.number} de ${order.customerName} n’est pas encore livrée`,
         order.id,
       );
     }

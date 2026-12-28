@@ -10,19 +10,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import {
-  ArrayMaxSize,
-  IsArray,
-  IsBoolean,
-  IsIn,
-  IsInt,
-  IsOptional,
-  Max,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, Max, Min, ValidateNested } from 'class-validator';
 import { AdminGuard } from '../auth/auth.guard.js';
-import { SETTING_KEYS, type SettingKey } from '../settings/setting-keys.js';
+import { MAX_SETTING, SETTING_KEYS, type SettingKey } from '../settings/setting-keys.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { AdminService } from './admin.service.js';
 
@@ -32,10 +22,7 @@ class ShopStatusDto {
 
 class SettingChangeDto {
   @IsIn(SETTING_KEYS) key: SettingKey;
-  @IsInt() @Min(0) @Max(1_000_000) value: number;
-  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) min?: number | null;
-  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) max?: number | null;
-  @IsOptional() @IsBoolean() sellerEditable?: boolean;
+  @IsInt() @Min(0) @Max(MAX_SETTING) value: number;
 }
 
 class UpdateSettingsDto {
@@ -82,8 +69,8 @@ export class AdminController {
   }
 
   @Get('settings')
-  async readSettings() {
-    return Object.values(await this.settings.platform());
+  readSettings() {
+    return this.settings.platform();
   }
 
   @Put('settings')

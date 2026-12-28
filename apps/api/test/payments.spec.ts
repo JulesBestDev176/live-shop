@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { Harness, WAVE_KEY } from './harness.js';
+import { Harness, WAVE_KEY, WAVE_LINK } from './harness.js';
 
 const h = new Harness();
 beforeAll(() => h.start());
@@ -144,48 +144,291 @@ describe('Wave payments', () => {
   });
 });
 
-describe('Manual payments', () => {
-  it('keeps the unit reserved until the seller answers', async () => {
-    const shop = await h.openShop({ payment: 'manual' });
-    const token = await shop.placed();
-    expect((await shop.read(token)).payment.sendTo).toEqual({
+describe('Payments confirmed by the seller', () => {
+  const declare = (token: string) => h.http.post(`/api/orders/${token}/paid`);
+  const answer = async (
+    shop: Awaited<ReturnType<Harness['openShop']>>,
+    received: boolean,
+    count = 1,
+  ) => {
+    const orders: { id: string; paymentStatus: string }[] = await shop.seller.get('/seller/orders');
+    const orderIds = orders.filter((o) => o.paymentStatus === 'submitted').map((o) => o.id);
+    expect(orderIds).toHaveLength(count);
+    await shop.seller.post('/seller/orders/payments', { orderIds, received }, 204);
+  };
+
+  it('shows the link with the amount, or the number, of the chosen method', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 2 });
+    const { body } = await h.http.get(`/api/shops/${shop.slug}`).expect(200);
+    expect(body.shop.paymentMethods).toEqual([
+      { kind: 'wave', label: 'Wave' },
+      { kind: 'orange_money', label: 'Orange Money' },
+    ]);
+    const wave = await shop.read(await shop.placed());
+    expect(wave.payment).toMatchObject({ launchUrl: `${WAVE_LINK}?amount=13500`, number: null });
+    const orange = await shop.read(await shop.placed({ paymentMethod: 'orange_money' }));
+    expect(orange.payment).toMatchObject({
+      methodLabel: 'Orange Money',
+      launchUrl: null,
       number: '+221770000010',
       holder: 'Awa Ndiaye',
     });
-    await h.http
-      .post(`/api/orders/${token}/reference`)
-      .send({ reference: 't7k2 m94q' })
-      .expect(200);
-    await h.db.query(`UPDATE orders SET hold_expires_at = now() - interval '1 hour'`);
-    await h.scheduler.expireReservations();
-    expect((await shop.read(token)).paymentStatus).toBe('submitted');
+    expect((await shop.order({ paymentMethod: 'yas' }).expect(409)).body.code).toBe('METHOD_GONE');
+  });
 
+  it('keeps the unit until the seller answers, without disturbing her', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const token = await shop.placed();
+    await declare(token).expect(200);
+    await declare(token).expect(200);
+    await h.expireAll();
+    expect((await shop.read(token)).paymentStatus).toBe('submitted');
+    expect(await shop.seller.get('/seller/notifications')).toHaveLength(0);
+    await answer(shop, true);
+    expect((await shop.read(token)).paymentStatus).toBe('paid');
+    expect(await h.stockOf(shop.variantId)).toBe(0);
+  });
+
+  /** Says "J'ai payé", then lets the seller's delay go by without an answer. */
+  const bluff = async (shop: Awaited<ReturnType<Harness['openShop']>>, changes: object = {}) => {
+    const token = await shop.placed(changes);
+    await declare(token).expect(200);
+    await h.db.query(
+      `UPDATE orders SET hold_expires_at = now() WHERE payment_status = 'submitted'`,
+    );
+    await h.scheduler.expireReservations();
+    expect(await shop.read(token)).toMatchObject({
+      paymentStatus: 'expired',
+      payment: { declared: true, canDeclareLate: false },
+    });
+    return token;
+  };
+
+  it('puts the unit back on sale after the seller’s delay, and still accepts the money', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    await shop.seller.patch('/seller/shop', { settings: { answer_hours: 1 } });
+    const token = await bluff(shop);
+    expect(await h.stockOf(shop.variantId)).toBe(1);
+    await declare(token).expect(409);
+
+    const [found] = await shop.seller.get('/seller/orders/search?q=13500');
+    const body = { orderIds: [found.id], received: true };
+    await shop.seller.post('/seller/orders/payments', body, 204);
+    expect((await shop.read(token)).paymentStatus).toBe('paid');
+    expect(await h.stockOf(shop.variantId)).toBe(0);
+  });
+
+  it('finds the order from the money: amount, end of the number, or name', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 3 });
+    const other = await h.openShop({ payment: 'manual' });
+    await shop.placed({ customerPhone: '771234541', customerName: 'Fatou Ba' });
+    await shop.placed({ customerPhone: '771239999', quantity: 2, expectedAmount: 26000 });
+    await other.placed({ customerPhone: '761114541' });
+    const names = async (q: string) =>
+      (await shop.seller.get(`/seller/orders/search?q=${encodeURIComponent(q)}`)).map(
+        (order: { customerName: string }) => order.customerName,
+      );
+    expect(await names('4541')).toEqual(['Fatou Ba']);
+    expect(await names('26 000')).toEqual(['Mariama Sow']);
+    expect(await names('fatou')).toEqual(['Fatou Ba']);
+    expect(await names('%%')).toEqual([]);
+  });
+
+  it('blocks a number after two false payments, until the seller forgives it', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const customerPhone = h.nextPhone();
+    await bluff(shop, { customerPhone });
+    expect(await shop.seller.get('/seller/blocked')).toEqual([]);
+    await bluff(shop, { customerPhone });
+    expect((await shop.order({ customerPhone }).expect(403)).body.code).toBe('BLOCKED');
+    expect(await shop.seller.get('/seller/blocked')).toMatchObject([
+      { phone: customerPhone, times: 2 },
+    ]);
+    await shop.placed(); // Someone else still can.
+    await shop.seller.patch('/seller/shop', { settings: { block_after: 3 } });
+    expect(await shop.seller.get('/seller/blocked')).toEqual([]);
+    await shop.seller.patch('/seller/shop', { settings: { block_after: 2 } });
+    await h.expireAll();
+    await shop.seller.post('/seller/blocked/unblock', { phone: customerPhone }, 204);
+    await shop.order({ customerPhone }).expect(201);
+  });
+
+  it('recognises a browser that changes its number', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 3 });
+    const first = await shop.order().expect(201);
+    const cookie = first.get('Set-Cookie')![0]!.split(';')[0]!;
+    const again = await shop.order().set('Cookie', cookie).expect(429);
+    expect(again.body.code).toBe('TOO_MANY_OPEN');
+  });
+
+  it('trusts customers who already paid', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 9 });
+    const customerPhone = h.nextPhone();
+    await declare(await shop.placed({ customerPhone })).expect(200);
+    await shop.order({ customerPhone }).expect(429);
+    await answer(shop, true);
+    for (let n = 0; n < 3; n++) await shop.order({ customerPhone }).expect(201);
+    await shop.order({ customerPhone }).expect(429);
+    const orders = await shop.seller.get('/seller/orders');
+    expect(orders.filter((order: { known: boolean }) => order.known)).toHaveLength(4);
+  });
+
+  it('confirms several payments at once, but never those of another shop', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 3 });
+    const other = await h.openShop({ payment: 'manual' });
+    const tokens = [await shop.placed(), await shop.placed()];
+    const foreign = await other.placed();
+    for (const token of [...tokens, foreign]) await declare(token).expect(200);
+    const rows = await h.db.query<{ id: string }[]>('SELECT id FROM orders');
+    const orderIds = rows.map((row) => row.id);
+    await shop.seller.post('/seller/orders/payments', { orderIds, received: true }, 204);
+    for (const token of tokens) expect((await shop.read(token)).paymentStatus).toBe('paid');
+    expect((await other.read(foreign)).paymentStatus).toBe('submitted');
+  });
+
+  it('puts the unit back at once when the seller gives up, without blaming the customer', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const customerPhone = h.nextPhone();
+    for (let n = 0; n < 2; n++) {
+      const token = await shop.placed({ customerPhone });
+      await declare(token).expect(200);
+      await answer(shop, false);
+      expect(await shop.read(token)).toMatchObject({
+        paymentStatus: 'expired',
+        payment: { notFound: true, canDeclareLate: false },
+      });
+      expect(await h.stockOf(shop.variantId)).toBe(1);
+    }
+    await shop.order({ customerPhone }).expect(201);
+  });
+
+  it('lets the seller confirm money she sees before the customer says so', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const token = await shop.placed();
     const [order] = await shop.seller.get('/seller/orders');
-    expect(order.reference).toBe('T7K2 M94Q');
-    await shop.seller.post(`/seller/orders/${order.id}/manual-payment`, { received: true }, 204);
+    expect(order.paymentStatus).toBe('pending');
+    const body = { orderIds: [order.id], received: true };
+    await shop.seller.post('/seller/orders/payments', body, 204);
     expect((await shop.read(token)).paymentStatus).toBe('paid');
   });
 
-  it('lets the customer send another reference when the money was not found', async () => {
+  it('adds the landmark after the payment, until the delivery starts', async () => {
     const shop = await h.openShop({ payment: 'manual' });
     const token = await shop.placed();
-    const send = (reference: string) =>
-      h.http.post(`/api/orders/${token}/reference`).send({ reference });
-    await send('AAAA').expect(200);
-    const [order] = await shop.seller.get('/seller/orders');
-    await shop.seller.post(`/seller/orders/${order.id}/manual-payment`, { received: false }, 204);
-    const view = await shop.read(token);
-    expect(view.paymentStatus).toBe('pending');
-    expect(view.payment.referenceNotFound).toBe(true);
-    expect(view.holdSecondsLeft).toBeGreaterThan(500);
-    await send('BBBB').expect(200);
+    await declare(token).expect(200);
+    const send = (landmark: string) =>
+      h.http.put(`/api/orders/${token}/landmark`).send({ landmark }).expect(200);
+    expect((await send('Rue 22')).body.landmark).toBe('Rue 22');
+    await answer(shop, true);
+    const [{ id }] = await shop.seller.get('/seller/orders');
+    await shop.seller.post('/seller/orders/step', { orderIds: [id], step: 'depart' }, 204);
+    expect((await send('Ailleurs')).body.landmark).toBe('Rue 22');
   });
 
-  it('refuses the same reference for two orders', async () => {
+  it('takes the unit again when she says it after the reservation ended', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const token = await shop.placed();
+    await h.expireAll();
+    expect((await shop.read(token)).payment.canDeclareLate).toBe(true);
+    await declare(token).expect(200);
+    expect(await h.stockOf(shop.variantId)).toBe(0);
+    await answer(shop, true);
+    expect((await shop.read(token)).paymentStatus).toBe('paid');
+    expect(await h.stockOf(shop.variantId)).toBe(0);
+  });
+
+  it('asks for a refund when the unit was sold in the meantime', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const late = await shop.placed();
+    await h.expireAll();
+    const second = await shop.placed();
+    await declare(second).expect(200);
+    await declare(late).expect(200);
+    await answer(shop, true, 2);
+    expect((await shop.read(second)).paymentStatus).toBe('paid');
+    expect((await shop.read(late)).paymentStatus).toBe('refund_due');
+    expect(await h.stockOf(shop.variantId)).toBe(0);
+  });
+
+  it('refuses a Wave link that does not lead to Wave', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    const body = { enabled: true, link: 'https://pay.wave.com.example.org/m/M_x' };
+    const reply = await shop.seller.put('/seller/shop/payment-methods/wave', body, 400);
+    expect(reply.code).toBe('BAD_WAVE_LINK');
+  });
+
+  it('offers only the services accepted by the admin', async () => {
+    const shop = await h.openShop({ payment: 'manual' });
+    await h.db.query(`UPDATE platform_settings SET value = 0 WHERE key = 'allow_orange_money'`);
+    const { body } = await h.http.get(`/api/shops/${shop.slug}`).expect(200);
+    expect(body.shop.paymentMethods).toEqual([{ kind: 'wave', label: 'Wave' }]);
+  });
+
+  it('uses the link again when the Wave key is refused or the option is off', async () => {
     const shop = await h.openShop({ payment: 'manual', stock: 2 });
-    const [first, second] = [await shop.placed(), await shop.placed()];
-    await h.http.post(`/api/orders/${first}/reference`).send({ reference: 'AAAA' }).expect(200);
-    const reply = await h.http.post(`/api/orders/${second}/reference`).send({ reference: 'aaaa' });
-    expect(reply.body.code).toBe('REFERENCE_USED');
+    await shop.seller.put('/seller/shop/wave', { apiKey: WAVE_KEY });
+    expect((await shop.read(await shop.placed())).payment.provider).toBe('wave');
+    await h.db.query(`UPDATE platform_settings SET value = 0 WHERE key = 'allow_wave_api'`);
+    expect((await shop.read(await shop.placed())).payment.provider).toBe('manual');
+  });
+
+  describe('with a helper on the second phone', () => {
+    async function withHelper() {
+      const shop = await h.openShop({ payment: 'manual', stock: 2 });
+      const { path } = await shop.seller.post('/seller/helpers', { name: 'Coumba' }, 201);
+      const token = path.replace('/aide/', '');
+      const reply = await h.http.post('/api/auth/join').send({ token }).expect(200);
+      expect(reply.body).toMatchObject({ isHelper: true, role: 'seller' });
+      return { shop, token, helper: h.personFrom(reply) };
+    }
+
+    it('lets the helper confirm payments, and keeps her name', async () => {
+      const { shop, helper } = await withHelper();
+      const token = await shop.placed();
+      await declare(token).expect(200);
+      const [{ id }] = await helper.get('/seller/orders');
+      // Both phones answer at the same moment: the payment counts once.
+      const body = { orderIds: [id], received: true };
+      await Promise.all([
+        helper.post('/seller/orders/payments', body, 204),
+        helper.post('/seller/orders/payments', body, 204),
+      ]);
+      const [order] = await shop.seller.get('/seller/orders');
+      expect(order).toMatchObject({ paymentStatus: 'paid', answeredBy: 'Coumba' });
+      const notes: { kind: string }[] = await shop.seller.get('/seller/notifications');
+      expect(notes.filter((note) => note.kind === 'order_paid')).toHaveLength(1);
+      expect(await h.stockOf(shop.variantId)).toBe(1);
+    });
+
+    it('keeps settings, payment methods, products and refunds for the owner', async () => {
+      const { shop, helper } = await withHelper();
+      const method = { enabled: true, number: '770000666' };
+      expect(
+        (await helper.put('/seller/shop/payment-methods/orange_money', method, 403)).code,
+      ).toBe('OWNER_ONLY');
+      await helper.patch('/seller/shop', { name: 'Autre' }, 403);
+      await helper.put(`/seller/products/${shop.product.id}`, {}, 403);
+      await helper.post(`/seller/orders/${shop.product.id}/cancel`, {}, 403);
+      await helper.get('/seller/helpers', 403);
+      await helper.post('/seller/shop', { name: 'Autre' }, 403);
+      await helper.post('/seller/live/end', { archiveProducts: true }, 403);
+    });
+
+    it('closes the access as soon as the seller removes it', async () => {
+      const { shop, helper } = await withHelper();
+      const [{ id }] = await shop.seller.get('/seller/helpers');
+      await shop.seller.delete(`/seller/helpers/${id}`);
+      await helper.get('/seller/orders', 401);
+    });
+
+    it('accepts an invitation once, and only for 30 minutes', async () => {
+      const { shop, token } = await withHelper();
+      const join = (value: string) => h.http.post('/api/auth/join').send({ token: value });
+      expect((await join(token)).body.code).toBe('INVITE_EXPIRED');
+      const [{ id }] = await shop.seller.get('/seller/helpers');
+      const { path } = await shop.seller.post(`/seller/helpers/${id}/invite`);
+      await h.db.query(`UPDATE helpers SET invite_expires_at = now() - interval '1 second'`);
+      expect((await join(path.replace('/aide/', ''))).body.code).toBe('INVITE_EXPIRED');
+    });
   });
 });

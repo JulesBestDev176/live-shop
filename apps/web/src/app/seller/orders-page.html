@@ -1,0 +1,252 @@
+<div class="body">
+  <h1>Commandes</h1>
+  <div class="chips scroll">
+    @for (item of tabs(); track item.id) {
+      <button
+        type="button"
+        class="chip"
+        [attr.aria-pressed]="tab() === item.id"
+        (click)="tab.set(item.id)"
+      >
+        {{ item.label }}
+      </button>
+    }
+  </div>
+
+  @if (tab() === 'check') {
+    <p>Touchez l’argent reçu. Le reste s’annule seul.</p>
+    @for (group of checkGroups(); track group.label) {
+      <section>
+        <div class="between zone">
+          <h2>{{ group.label }}</h2>
+          <button type="button" class="link small" (click)="toggleAll(group.orders)">
+            Tout choisir
+          </button>
+        </div>
+        @for (order of group.orders; track order.id) {
+          <button
+            type="button"
+            class="row listed pick"
+            role="checkbox"
+            [attr.aria-checked]="isPicked(order)"
+            (click)="toggle(order)"
+          >
+            <span class="box">
+              @if (isPicked(order)) {
+                <app-icon name="check" [size]="18" />
+              }
+            </span>
+            <span class="grow">
+              <strong>{{ order.customerName }}</strong>
+              @if (order.known) {
+                <span class="tiny"> (déjà cliente)</span>
+              }
+              <span class="tiny muted line"
+                >{{ phoneText(order.customerPhone) }},
+                {{
+                  order.paymentStatus === 'submitted' ? 'dit avoir payé' : 'pas encore de réponse'
+                }}</span
+              >
+              <span class="tiny muted line"
+                >{{ order.item.code }} {{ choiceText(order.item) }}</span
+              >
+              @if (order.paymentStatus === 'submitted') {
+                <span class="tiny muted line"
+                  >S’annule dans {{ duration(order.waitSecondsLeft) }}</span
+                >
+              }
+              @if (order.outOfStock) {
+                <span class="tiny line issue">Plus en stock, à rembourser si elle a payé</span>
+              }
+            </span>
+            <span class="money">
+              <b class="display">{{ fcfa(order.amountDue) }}</b>
+              <span class="tiny muted line">{{
+                clockTime(order.submittedAt ?? order.createdAt)
+              }}</span>
+            </span>
+          </button>
+        }
+      </section>
+    } @empty {
+      <p class="muted">Aucun paiement à vérifier.</p>
+    }
+  } @else if (tab() === 'refund') {
+    @for (order of current(); track order.id) {
+      <article class="check">
+        <div class="between">
+          <strong class="big">{{ order.customerName }}</strong>
+          <span>nº {{ order.number }}</span>
+        </div>
+        <div class="display due">{{ fcfa(order.amountDue) }}</div>
+        <p class="small muted">
+          Renvoyez l’argent au {{ phoneText(order.customerPhone) }}, puis confirmez ici.
+        </p>
+        <div class="row pair">
+          @if (order.provider === 'wave' && !store.isHelper()) {
+            <button
+              type="button"
+              class="btn quiet slim grow"
+              [disabled]="busy()"
+              (click)="retryRefund(order)"
+            >
+              Rembourser avec Wave
+            </button>
+          }
+          @if (!store.isHelper()) {
+            <button
+              type="button"
+              class="btn slim grow"
+              [disabled]="busy()"
+              (click)="refunded(order)"
+            >
+              C’est remboursé
+            </button>
+          }
+        </div>
+      </article>
+    }
+  } @else {
+    @for (group of groups(); track group.zone) {
+      <section>
+        <div class="between zone">
+          <h2>{{ group.zone }}</h2>
+          <span class="tiny muted">{{ plural(group.orders.length, 'commande', 'commandes') }}</span>
+        </div>
+        @for (order of group.orders; track order.id) {
+          <div class="row listed">
+            <button type="button" class="row grow" (click)="opened.set(order)">
+              <app-photo [url]="order.item.photoUrl" />
+              <span class="grow">
+                <strong>{{ order.customerName }}</strong>
+                <span class="tiny muted line"
+                  >{{ order.item.code }} {{ choiceText(order.item) }}</span
+                >
+                <span class="tiny muted line">
+                  {{ order.landmark }}
+                </span>
+                @if (order.fulfillmentStatus === 'prepared') {
+                  <span class="tiny line"><strong>Prête</strong></span>
+                }
+              </span>
+            </button>
+            @if (tab() === 'road' || (group.pickup && tab() === 'todo')) {
+              <button
+                type="button"
+                class="btn slim"
+                [disabled]="busy()"
+                (click)="step([order], 'deliver')"
+              >
+                {{ group.pickup ? 'Retirée' : 'Livrée' }}
+              </button>
+            } @else {
+              <a
+                class="icon-btn soft"
+                target="_blank"
+                rel="noopener"
+                [attr.aria-label]="'Écrire à ' + order.customerName + ' sur WhatsApp'"
+                [href]="whatsappUrl(order.customerPhone)"
+                ><app-icon name="chat"
+              /></a>
+            }
+          </div>
+        }
+        @if (tab() === 'todo' && !group.pickup) {
+          <div class="row pair">
+            <button
+              type="button"
+              class="btn slim grow"
+              [disabled]="busy()"
+              (click)="step(group.orders, 'depart')"
+            >
+              Je pars livrer
+            </button>
+          </div>
+        }
+        @if (tab() === 'preorder') {
+          <div class="row pair">
+            <button
+              type="button"
+              class="btn slim grow"
+              [disabled]="busy()"
+              (click)="step(group.orders, 'stock_arrived')"
+            >
+              Article reçu, à livrer
+            </button>
+          </div>
+        }
+      </section>
+    } @empty {
+      <p class="muted">Aucune commande ici pour le moment.</p>
+    }
+  }
+</div>
+
+@if (tab() === 'check' && selected().length) {
+  <div class="actions">
+    <strong
+      >{{ plural(selected().length, 'paiement', 'paiements') }}, {{ fcfa(selectedTotal()) }}</strong
+    >
+    <div class="row pair">
+      <button type="button" class="btn quiet slim" [disabled]="busy()" (click)="answer(false)">
+        Annuler maintenant
+      </button>
+      <button type="button" class="btn slim grow" [disabled]="busy()" (click)="answer(true)">
+        Argent reçu
+      </button>
+    </div>
+  </div>
+}
+@if (opened(); as order) {
+  <div class="sheet">
+    <div role="dialog" [attr.aria-label]="'Commande ' + order.number">
+      <div class="between">
+        <h2>{{ order.customerName }}</h2>
+        <span class="muted">nº {{ order.number }}</span>
+      </div>
+      <p>
+        <strong>{{ order.item.code }} {{ order.item.name }}</strong
+        ><br />{{ choiceText(order.item) }}
+      </p>
+      <p>
+        {{ order.zoneName }}{{ order.landmark ? ', ' + order.landmark : '' }}<br />
+        Payé : {{ fcfa(order.amountDue) }} avec {{ order.methodLabel }}
+        @if (order.answeredBy) {
+          , confirmé par {{ order.answeredBy }}
+        }
+        @if (order.feeToCollect) {
+          <br /><strong>À encaisser à la livraison : {{ fcfa(order.feeToCollect) }}</strong>
+        }
+      </p>
+      <div class="row pair">
+        <a class="btn quiet slim grow" [href]="'tel:' + order.customerPhone">Appeler</a>
+        <a
+          class="btn quiet slim grow"
+          target="_blank"
+          rel="noopener"
+          [href]="whatsappUrl(order.customerPhone)"
+          >WhatsApp</a
+        >
+      </div>
+      @if (order.fulfillmentStatus === 'to_prepare') {
+        <button
+          type="button"
+          class="btn"
+          [disabled]="busy()"
+          (click)="step([order], 'prepare'); opened.set(null)"
+        >
+          Marquer comme prête
+        </button>
+      }
+      @if (
+        !store.isHelper() &&
+        ['awaiting_stock', 'to_prepare', 'prepared'].includes(order.fulfillmentStatus)
+      ) {
+        <button type="button" class="link" [disabled]="busy()" (click)="cancel(order)">
+          Annuler et rembourser
+        </button>
+      }
+      <button type="button" class="btn quiet" (click)="opened.set(null)">Fermer</button>
+    </div>
+  </div>
+}

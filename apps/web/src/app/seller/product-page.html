@@ -1,0 +1,198 @@
+<app-page-title
+  [title]="product() ? 'Article ' + product()!.code : 'Nouvel article'"
+  back="/vendeuse/articles"
+/>
+@if (ready()) {
+  <form class="body" id="product" (submit)="save($event)">
+    <div class="row top">
+      <label class="photo">
+        <app-photo [url]="photoUrl()" />
+        <span>{{ photoUrl() ? 'Changer' : 'Ajouter une photo' }}</span>
+        <input type="file" accept="image/*" (change)="choosePhoto($event)" />
+      </label>
+      <div class="stack grow">
+        <label class="field"
+          >Nom
+          <input
+            class="input compact"
+            required
+            maxlength="60"
+            [value]="name()"
+            (input)="name.set($any($event.target).value)"
+          />
+        </label>
+        <label class="field"
+          >Prix (F CFA)
+          <input
+            class="input compact"
+            inputmode="numeric"
+            required
+            [value]="price() || ''"
+            (input)="price.set(digits($any($event.target).value))"
+          />
+        </label>
+      </div>
+    </div>
+
+    <section class="stack">
+      <h2>Quantités</h2>
+      @if (colors().length) {
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Couleur</th>
+                @for (size of sizes(); track size) {
+                  <th scope="col" class="cell">{{ size || 'Quantité' }}</th>
+                }
+                <th scope="col"><span class="hidden">Retirer</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (color of colors(); track color.name) {
+                <tr>
+                  <th scope="row">
+                    <span class="row name">
+                      <span class="dot" [style.background]="color.hex"></span>{{ color.name }}
+                    </span>
+                  </th>
+                  @for (size of sizes(); track size) {
+                    <td class="cell">
+                      <input
+                        class="input compact number"
+                        inputmode="numeric"
+                        [attr.aria-label]="color.name + (size ? ', taille ' + size : '')"
+                        [value]="color.cells[size]?.stock ?? 0"
+                        (change)="setQuantity(color, size, $any($event.target).value)"
+                        (focus)="$any($event.target).select()"
+                      />
+                    </td>
+                  }
+                  <td>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      [attr.aria-label]="'Retirer ' + color.name"
+                      (click)="removeColor(color)"
+                    >
+                      <app-icon name="trash" [size]="18" />
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="muted small">Ajoutez une couleur pour indiquer combien vous en avez.</p>
+      }
+      <div class="row pair">
+        <button type="button" class="btn quiet slim grow" (click)="picking.set('color')">
+          Ajouter une couleur
+        </button>
+        <button type="button" class="btn quiet slim grow" (click)="editSizes()">
+          Modifier les tailles
+        </button>
+      </div>
+    </section>
+
+    <div class="rule"></div>
+    <section class="stack">
+      <div class="between">
+        <div>
+          <h2>Précommande</h2>
+          <p class="tiny muted">Vendre même quand le stock est à zéro</p>
+        </div>
+        <app-switch label="Autoriser la précommande" [(on)]="preorder" />
+      </div>
+      @if (preorder()) {
+        <div class="row">
+          <label class="field grow"
+            >Délai en jours
+            <input
+              class="input compact"
+              inputmode="numeric"
+              [value]="preorderDays() || ''"
+              (input)="preorderDays.set(digits($any($event.target).value))"
+            />
+          </label>
+          <label class="field grow"
+            >Maximum accepté
+            <input
+              class="input compact"
+              inputmode="numeric"
+              [value]="preorderMax() || ''"
+              (input)="preorderMax.set(digits($any($event.target).value))"
+            />
+          </label>
+        </div>
+        <p class="tiny muted">La cliente paie la totalité à la commande.</p>
+      }
+    </section>
+    @if (product() && !product()!.archived) {
+      <button type="button" class="link" (click)="archive()">Retirer de la vente</button>
+    }
+  </form>
+  <div class="actions">
+    <button class="btn" type="submit" form="product" [disabled]="saving()">
+      {{ saving() ? 'Enregistrement…' : 'Enregistrer' }}
+    </button>
+  </div>
+} @else {
+  <p class="body muted">Chargement…</p>
+}
+@if (picking() === 'color') {
+  <div class="sheet">
+    <div role="dialog" aria-label="Ajouter une couleur">
+      <h2>Quelle couleur ?</h2>
+      <div class="chips">
+        @for (color of freeColors(); track color[0]) {
+          <button type="button" class="chip row swatch" (click)="addColor(color[0], color[1])">
+            <span class="dot" [style.background]="color[1]"></span>{{ color[0] }}
+          </button>
+        }
+      </div>
+      <div class="rule"></div>
+      <div class="row end">
+        <label class="field grow"
+          >Autre couleur
+          <input
+            class="input compact"
+            maxlength="24"
+            [value]="otherName()"
+            (input)="otherName.set($any($event.target).value)"
+          />
+        </label>
+        <input
+          type="color"
+          aria-label="Teinte"
+          [value]="otherHex()"
+          (input)="otherHex.set($any($event.target).value)"
+        />
+        <button type="button" class="btn slim" (click)="addColor(otherName(), otherHex())">
+          Ajouter
+        </button>
+      </div>
+      <button type="button" class="link" (click)="picking.set(null)">Annuler</button>
+    </div>
+  </div>
+}
+@if (picking() === 'sizes') {
+  <div class="sheet">
+    <div role="dialog" aria-label="Modifier les tailles">
+      <h2>Quelles tailles ?</h2>
+      <label class="field"
+        >Séparez-les par une virgule
+        <input
+          class="input"
+          placeholder="S, M, L"
+          [value]="sizesText()"
+          (input)="sizesText.set($any($event.target).value)"
+        />
+      </label>
+      <p class="tiny muted">Laissez vide pour une taille unique.</p>
+      <button type="button" class="btn" (click)="saveSizes()">Valider</button>
+      <button type="button" class="link" (click)="picking.set(null)">Annuler</button>
+    </div>
+  </div>
+}

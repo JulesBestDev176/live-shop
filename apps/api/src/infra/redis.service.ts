@@ -31,13 +31,18 @@ export class RedisService implements OnApplicationShutdown {
     const loading = load()
       .then(async (value) => {
         if (value !== null) {
-          await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds).catch(() => null);
+          await this.store(key, ttlSeconds, value);
         }
         return value;
       })
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, loading);
     return loading;
+  }
+
+  /** Best effort. */
+  async store(key: string, ttlSeconds: number, value: unknown): Promise<void> {
+    await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds).catch(() => null);
   }
 
   /** Best effort. */

@@ -1,13 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, IsNull, type EntityManager } from 'typeorm';
-import { DeliveryZone, Live, Product, Shop, User, Variant } from '../database/entities.js';
+import {
+  DeliveryZone,
+  Live,
+  PAYMENT_METHOD_KINDS,
+  PaymentMethod,
+  type PaymentMethodKind,
+  Product,
+  Shop,
+  User,
+  Variant,
+} from '../database/entities.js';
 import { CryptoService } from '../infra/crypto.service.js';
 import { badRequest, conflict, notFound } from '../infra/errors.js';
 import { RedisService } from '../infra/redis.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { preorderLeft, mediaUrl, presentShopBrand, presentVariant } from './shop-presenter.js';
-import type { UpdateShopDto } from './shops.dto.js';
+import {
+  METHOD_LABELS,
+  type OfferedMethod,
+  offeredMethods,
+  presentOffered,
+  WAVE_LINK_HOST,
+} from './payment-methods.js';
+import type { PaymentMethodDto, UpdateShopDto } from './shops.dto.js';
 
 /** Short enough to feel live, long enough to absorb a rush. Stock is re-checked when ordering. */
 const CATALOG_TTL_SECONDS = 3;
@@ -36,7 +53,7 @@ export class ShopsService {
     if (await this.db.manager.existsBy(Shop, { ownerId })) {
       throw conflict('SHOP_EXISTS', 'Vous avez déjà une boutique.');
     }
-    const status = (await this.settings.value('require_approval')) ? 'pending' : 'active';
+    const status = (await this.settings.platform()).require_approval ? 'pending' : 'active';
     const slug = await this.freeSlug(name);
     const { identifiers } = await this.db.manager.insert(Shop, {
       ownerId,
@@ -50,11 +67,10 @@ export class ShopsService {
 
   async update(shop: Shop, dto: UpdateShopDto): Promise<void> {
     const { settings, ...fields } = dto;
-    const overrides = settings && (await this.settings.checkOverrides(settings));
     await this.db.manager.update(Shop, shop.id, {
       ...fields,
       ...(fields.accentColor && { accentColor: fields.accentColor.toUpperCase() }),
-      ...(overrides && { settingOverrides: { ...shop.settingOverrides, ...overrides } }),
+      ...(settings && { settingOverrides: { ...shop.settingOverrides, ...settings } }),
     });
     await this.forgetCatalog(shop.slug);
   }
@@ -64,24 +80,37 @@ export class ShopsService {
     await this.forgetCatalog(shop.slug);
   }
 
-  async setManualPayment(shop: Shop, number: string, holder: string): Promise<void> {
-    if (!(await this.settings.value('allow_manual_payment'))) {
-      throw badRequest(
-        'MANUAL_PAYMENT_OFF',
-        'Le paiement manuel n’est pas autorisé pour le moment.',
-      );
+  async savePaymentMethod(
+    shop: Shop,
+    kind: PaymentMethodKind,
+    dto: PaymentMethodDto,
+  ): Promise<void> {
+    const { enabled, link = null, number = null, holder = null } = dto;
+    if (!link && !number) {
+      throw badRequest('NO_DESTINATION', 'Ajoutez votre lien de paiement ou votre numéro.');
     }
-    await this.db.manager.update(Shop, shop.id, {
-      paymentMode: 'manual',
-      manualWaveNumber: number,
-      manualWaveHolder: holder,
-    });
+    if (kind === 'wave' && link && new URL(link).hostname !== WAVE_LINK_HOST) {
+      throw badRequest('BAD_WAVE_LINK', `Un lien Wave commence par https://${WAVE_LINK_HOST}/`);
+    }
+    if (kind === 'other' && !dto.label) {
+      throw badRequest('LABEL_REQUIRED', 'Donnez un nom à ce moyen de paiement.');
+    }
+    const label = kind === 'other' ? dto.label! : METHOD_LABELS[kind];
+    await this.db.manager.upsert(
+      PaymentMethod,
+      { shopId: shop.id, kind, label, link, number, holder: holder || null, enabled },
+      ['shopId', 'kind'],
+    );
+    await this.forgetCatalog(shop.slug);
+  }
+
+  async deletePaymentMethod(shop: Shop, kind: PaymentMethodKind): Promise<void> {
+    await this.db.manager.delete(PaymentMethod, { shopId: shop.id, kind });
     await this.forgetCatalog(shop.slug);
   }
 
   async saveWaveKey(shop: Shop, apiKey: string, webhookSecret: string | undefined): Promise<void> {
     await this.db.manager.update(Shop, shop.id, {
-      paymentMode: 'wave',
       waveStatus: 'connected',
       waveRejectedAt: null,
       waveApiKeyEncrypted: this.crypto.encrypt(apiKey, shop.id),
@@ -109,38 +138,50 @@ export class ShopsService {
   async describe(shop: Shop) {
     const platform = await this.settings.platform();
     const values = this.settings.forShop(shop, platform);
+    const methods = await this.savedMethods(shop.id);
     return {
       ...presentShopBrand(shop),
       status: shop.status,
-      paymentMode: shop.paymentMode,
+      paymentMethods: methods.map(({ shopId: _, ...method }) => method),
+      canSell: offeredMethods(shop, methods, platform).length > 0,
+      allowedMethods: PAYMENT_METHOD_KINDS.filter((kind) => platform[`allow_${kind}`] === 1),
+      waveApiAllowed: platform.allow_wave_api === 1,
       waveStatus: shop.waveStatus,
       waveWebhookPath: `/api/webhooks/wave/${shop.id}`,
-      manualWaveNumber: shop.manualWaveNumber,
-      manualWaveHolder: shop.manualWaveHolder,
-      manualPaymentAllowed: platform.allow_manual_payment.value === 1,
-      canSell: this.canTakePayments(shop, platform.allow_manual_payment.value === 1),
       cancelPolicy: shop.cancelPolicy,
       acceptLatePayment: shop.acceptLatePayment,
       feeMode: shop.feeMode,
       pickupEnabled: shop.pickupEnabled,
-      couriersEnabled: shop.couriersEnabled,
-      settings: Object.entries(values).map(([key, value]) => {
-        const { min, max, sellerEditable } = platform[key as keyof typeof values];
-        return { key, value, min, max, editable: sellerEditable };
-      }),
-      suggestedDeliveryFee: platform.delivery_fee.value,
+      settings: values,
+      suggestedDeliveryFee: platform.delivery_fee,
     };
   }
 
-  canTakePayments(shop: Shop, manualAllowed: boolean): boolean {
-    if (shop.status !== 'active') return false;
-    return shop.paymentMode === 'wave'
-      ? shop.waveStatus === 'connected'
-      : manualAllowed && !!shop.manualWaveNumber;
+  /** The ways to pay this shop right now. Empty means that it cannot sell. */
+  async offered(shop: Shop): Promise<OfferedMethod[]> {
+    const platform = await this.settings.platform();
+    return offeredMethods(shop, await this.savedMethods(shop.id), platform);
   }
 
   catalog(slug: string) {
     return this.redis.cached(`catalog:${slug}`, CATALOG_TTL_SECONDS, () => this.loadCatalog(slug));
+  }
+
+  /** Read again from the database, then shared with the pages opened from now on. */
+  async freshCatalog(slug: string) {
+    const catalog = await this.loadCatalog(slug);
+    await this.redis.store(`catalog:${slug}`, CATALOG_TTL_SECONDS, catalog);
+    return catalog;
+  }
+
+  async idOf(slug: string): Promise<string | null> {
+    const shop = await this.db.manager.findOne(Shop, { where: { slug }, select: { id: true } });
+    return shop?.id ?? null;
+  }
+
+  async idOwnedBy(ownerId: string): Promise<string | null> {
+    const shop = await this.db.manager.findOne(Shop, { where: { ownerId }, select: { id: true } });
+    return shop?.id ?? null;
   }
 
   async forgetCatalog(slug: string): Promise<void> {
@@ -152,8 +193,9 @@ export class ShopsService {
     const shop = await db.findOneBy(Shop, { slug });
     if (!shop || shop.status === 'suspended') throw notFound('Cette boutique n’existe pas.');
 
-    const [platform, live, zones, products] = await Promise.all([
+    const [platform, methods, live, zones, products] = await Promise.all([
       this.settings.platform(),
+      this.offered(shop),
       db.findOneBy(Live, { shopId: shop.id, endedAt: IsNull() }),
       db.find(DeliveryZone, { where: { shopId: shop.id }, order: { name: 'ASC' } }),
       db.find(Product, {
@@ -168,8 +210,8 @@ export class ShopsService {
       shop: {
         ...presentShopBrand(shop),
         live: !!live,
-        open: this.canTakePayments(shop, platform.allow_manual_payment.value === 1),
-        paymentMode: shop.paymentMode,
+        open: methods.length > 0,
+        paymentMethods: methods.map(presentOffered),
         feeMode: shop.feeMode,
         pickupEnabled: shop.pickupEnabled,
         maxQuantity: settings.max_quantity,
@@ -188,6 +230,10 @@ export class ShopsService {
         variants: variants.filter((v) => v.productId === product.id).map(presentVariant),
       })),
     };
+  }
+
+  private savedMethods(shopId: string): Promise<PaymentMethod[]> {
+    return this.db.manager.findBy(PaymentMethod, { shopId });
   }
 
   private async variantsOf(productIds: string[], manager: EntityManager = this.db.manager) {

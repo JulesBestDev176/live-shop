@@ -10,7 +10,7 @@ import {
 } from 'node:crypto';
 import { ENV, type Env } from '../config/config.module.js';
 
-export type LinkKind = 'order' | 'tour';
+export type LinkKind = 'order';
 
 export function safeEqual(a: string, b: string): boolean {
   const left = createHash('sha256').update(a).digest();

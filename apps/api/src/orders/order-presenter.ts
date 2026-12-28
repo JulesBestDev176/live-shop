@@ -1,4 +1,4 @@
-import type { Courier, Order, Payment, Shop } from '../database/entities.js';
+import type { Order, Payment, Shop } from '../database/entities.js';
 import { mediaUrl, presentShopBrand } from '../shops/shop-presenter.js';
 
 const presentItem = (order: Order) => ({
@@ -23,15 +23,13 @@ export function canCustomerCancel(order: Order): boolean {
   return before.includes(order.fulfillmentStatus);
 }
 
+/** She paid but forgot to say so before the end of the reservation. One late try only. */
+export const canDeclareLate = (order: Order, payment: Payment): boolean =>
+  order.paymentStatus === 'expired' && payment.provider === 'manual' && order.submittedAt === null;
+
 /** What the customer sees with her private link. */
-export function presentForCustomer(
-  order: Order,
-  shop: Shop,
-  payment: Payment | null,
-  courier: Courier | null,
-) {
+export function presentForCustomer(order: Order, shop: Shop, payment: Payment | null) {
   const paying = order.paymentStatus === 'pending';
-  const withCourier = order.fulfillmentStatus === 'on_the_way' && !!courier;
   return {
     number: order.number,
     shop: presentShopBrand(shop),
@@ -46,14 +44,14 @@ export function presentForCustomer(
     feeMode: order.feeMode,
     amountDue: order.amountDue,
     payment: payment && {
-      mode: payment.provider,
+      provider: payment.provider,
+      methodLabel: payment.methodLabel,
       launchUrl: paying ? payment.launchUrl : null,
-      reference: payment.manualReference,
-      referenceNotFound: payment.status === 'not_found',
-      sendTo:
-        paying && payment.provider === 'manual'
-          ? { number: shop.manualWaveNumber, holder: shop.manualWaveHolder }
-          : null,
+      number: paying ? payment.payNumber : null,
+      holder: paying ? payment.payHolder : null,
+      notFound: payment.status === 'not_found',
+      canDeclareLate: canDeclareLate(order, payment),
+      declared: order.submittedAt !== null,
     },
     // Seconds rather than a date: the clock of a phone is often wrong.
     holdSecondsLeft: paying
@@ -66,18 +64,10 @@ export function presentForCustomer(
     departedAt: order.departedAt,
     deliveredAt: order.deliveredAt,
     canCancel: canCustomerCancel(order),
-    // Shown once a courier is on the way, so it cannot be given away before the visit.
-    courier: withCourier
-      ? { name: courier.name, phone: courier.phone, handoverCode: order.handoverCode }
-      : null,
   };
 }
 
-export function presentForSeller(
-  order: Order,
-  payment: Payment | undefined,
-  courier: Courier | undefined,
-) {
+export function presentForSeller(order: Order, payment: Payment | undefined, known = false) {
   return {
     id: order.id,
     number: order.number,
@@ -86,15 +76,19 @@ export function presentForSeller(
     fulfillmentStatus: order.fulfillmentStatus,
     customerName: order.customerName,
     customerPhone: order.customerPhone,
+    known,
     method: order.method,
     zoneName: order.zoneName,
     landmark: order.landmark,
     amountDue: order.amountDue,
     feeToCollect: order.feeMode === 'on_delivery' ? order.deliveryFee : 0,
-    paymentMode: payment?.provider ?? null,
-    reference: payment?.manualReference ?? null,
-    courierName: courier?.name ?? null,
-    deliveryIssue: order.deliveryIssue,
+    provider: payment?.provider ?? null,
+    methodLabel: payment?.methodLabel ?? '',
+    late: payment?.late ?? false,
+    answeredBy: payment?.answeredBy ?? null,
+    /** Before the units go back on sale by themselves. */
+    waitSecondsLeft: Math.max(0, Math.round((order.holdExpiresAt.getTime() - Date.now()) / 1000)),
+    outOfStock: order.paymentStatus === 'submitted' && !order.holdsStock,
     promisedAt: order.promisedAt,
     createdAt: order.createdAt,
     submittedAt: order.submittedAt,

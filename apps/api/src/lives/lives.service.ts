@@ -3,7 +3,6 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, IsNull } from 'typeorm';
 import { Live, Order, Product, type Shop } from '../database/entities.js';
 import { badRequest, conflict, notFound } from '../infra/errors.js';
-import { SettingsService } from '../settings/settings.service.js';
 import { ShopsService } from '../shops/shops.service.js';
 
 @Injectable()
@@ -11,7 +10,6 @@ export class LivesService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly shops: ShopsService,
-    private readonly settings: SettingsService,
   ) {}
 
   /** The live in progress, or the last one so the seller still sees its result. */
@@ -43,9 +41,8 @@ export class LivesService {
         'Votre boutique doit être validée avant le premier live.',
       );
     }
-    const manualAllowed = (await this.settings.value('allow_manual_payment')) === 1;
-    if (!this.shops.canTakePayments(shop, manualAllowed)) {
-      throw badRequest('NO_PAYMENT', 'Configurez le paiement Wave avant de lancer un live.');
+    if (!(await this.shops.offered(shop)).length) {
+      throw badRequest('NO_PAYMENT', 'Ajoutez un moyen de paiement avant de lancer un live.');
     }
     const first = await this.db.manager.findOne(Product, {
       where: { shopId: shop.id, archivedAt: IsNull() },
