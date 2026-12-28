@@ -4,13 +4,13 @@ import { Api } from '../core/api';
 import { ago, choiceText, fcfa, plural } from '../core/format';
 import { Toast } from '../core/toast';
 import { Icon, Photo } from '../shared/ui';
-import { Helpers } from './helpers';
 import { keepAwake } from './keep-awake';
 import { MoneySearch } from './money-search';
 import { SellerStore } from './seller.store';
+import { ShareShop } from './share-shop';
 
 @Component({
-  imports: [Helpers, Icon, MoneySearch, Photo, RouterLink],
+  imports: [Icon, MoneySearch, Photo, RouterLink, ShareShop],
   template: `
     @let live = store.live();
     <header>
@@ -133,21 +133,7 @@ import { SellerStore } from './seller.store';
     </div>
 
     @if (sharing()) {
-      <div class="sheet">
-        <div role="dialog" aria-label="Partager">
-          <h2>Le lien pour vos clientes</h2>
-          <code>{{ link() }}</code>
-          <button type="button" class="btn" (click)="copyLink()">
-            {{ copied() ? 'Lien copié' : 'Copier le lien' }}
-          </button>
-          @if (!store.isHelper()) {
-            <div class="rule"></div>
-            <h2>Quelqu’un vous aide ?</h2>
-            <app-helpers />
-          }
-          <button type="button" class="btn quiet" (click)="sharing.set(false)">Fermer</button>
-        </div>
-      </div>
+      <app-share-shop (closed)="sharing.set(false)" />
     }
     @if (ending()) {
       <div class="sheet">
@@ -232,9 +218,6 @@ import { SellerStore } from './seller.store';
     li b {
       font-size: 20px;
     }
-    code {
-      overflow-wrap: anywhere;
-    }
     .when {
       flex: none;
     }
@@ -250,9 +233,7 @@ export class LivePage {
   protected readonly ago = ago;
   protected readonly choiceText = choiceText;
 
-  protected readonly copied = signal(false);
   protected readonly sharing = signal(false);
-  protected readonly link = computed(() => `${location.origin}/b/${this.store.shop()?.slug}`);
   protected readonly ending = signal(false);
   protected readonly busy = signal(false);
   protected readonly running = computed(() => {
@@ -287,16 +268,6 @@ export class LivePage {
 
   constructor() {
     keepAwake(this.running);
-  }
-
-  protected async copyLink(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(this.link());
-      this.copied.set(true);
-      setTimeout(() => this.copied.set(false), 3000);
-    } catch {
-      this.toast.show('Impossible de copier. Gardez le doigt sur le lien pour le copier.');
-    }
   }
 
   protected async start(): Promise<void> {

@@ -41,6 +41,13 @@ cd apps/web && npx ng serve --host 0.0.0.0
 Ouvrez ensuite cette adresse sur le téléphone **et** sur l'ordinateur : avec `localhost`, les
 commandes seraient refusées.
 
+## Partager la boutique
+
+Chaque boutique a une adresse fixe, `/b/<boutique>`. Dans le mode live, « Partager » permet de copier
+le lien, de montrer le QR code en grand (par exemple avec le second téléphone, devant la caméra) ou
+d'enregistrer une image à imprimer avec le logo, le nom, le QR code et l'adresse. Le QR code utilise
+l'adresse ouverte dans le navigateur : ne l'imprimez qu'avec l'adresse définitive du site.
+
 ## Le paiement
 
 1. La vendeuse ajoute ses moyens de paiement : un lien, un QR code ou un numéro (Wave, Orange
