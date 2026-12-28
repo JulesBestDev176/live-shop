@@ -29,6 +29,18 @@ npm run dev:web   # dans un autre
 En développement, le code de connexion s'affiche dans la console de l'API. Le lien Wave de la
 démonstration est faux : remplacez-le par le vôtre pour essayer un vrai paiement.
 
+### Essayer depuis un téléphone
+
+Le téléphone doit être sur le même Wi-Fi. Mettez l'adresse de l'ordinateur dans `apps/api/.env`,
+par exemple `WEB_URL=http://192.168.1.20:4200`, relancez l'API, puis démarrez l'interface ainsi :
+
+```bash
+cd apps/web && npx ng serve --host 0.0.0.0
+```
+
+Ouvrez ensuite cette adresse sur le téléphone **et** sur l'ordinateur : avec `localhost`, les
+commandes seraient refusées.
+
 ## Le paiement
 
 1. La vendeuse ajoute ses moyens de paiement : un lien, un QR code ou un numéro (Wave, Orange

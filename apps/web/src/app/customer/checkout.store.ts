@@ -2,6 +2,7 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Api, ApiError } from '../core/api';
 import { fcfa } from '../core/format';
+import { newId } from '../core/new-id';
 import type { CatalogProduct, Variant } from '../core/models';
 import { CatalogStore } from './catalog.store';
 import { myDetails, type MyDetails, rememberDetails, rememberOrder } from './my-orders';
@@ -27,7 +28,7 @@ export class CheckoutStore {
   /** Only the shop can help then. */
   readonly blocked = signal(false);
   /** One id per attempt: a repeated tap or a retry after a network cut cannot order twice. */
-  private requestId = crypto.randomUUID();
+  private requestId = newId();
 
   private readonly catalog = this.catalogStore.catalog;
   readonly place = computed(() => {
@@ -85,7 +86,7 @@ export class CheckoutStore {
         ...(this.zone() && { zoneId: this.zone()!.id }),
         paymentMethod: this.method()?.kind,
       });
-      this.requestId = crypto.randomUUID();
+      this.requestId = newId();
       rememberDetails(this.details());
       rememberOrder({ token, slug: shop.slug, name: choice.product.name });
       await this.router.navigate(['/c', token]);
@@ -94,7 +95,7 @@ export class CheckoutStore {
       this.problem.set(error.message);
       this.blocked.set(error.code === 'BLOCKED');
       // Refused for sure: the next try is a new order. On a network cut the id is kept.
-      if (error.status !== 0 && error.status < 500) this.requestId = crypto.randomUUID();
+      if (error.status !== 0 && error.status < 500) this.requestId = newId();
       await this.catalogStore.refresh(shop.slug);
     } finally {
       this.sending.set(false);
