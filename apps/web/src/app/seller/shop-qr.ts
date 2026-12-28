@@ -1,4 +1,4 @@
-import { initials, textOn } from '../core/format';
+import { initials, brandColor } from '../core/format';
 import type { ShopBrand } from '../core/models';
 
 const INK = '#16181D';
@@ -54,12 +54,12 @@ export async function posterImage(
 
   context.fillStyle = '#FFFFFF';
   context.fillRect(0, 0, WIDTH, HEIGHT);
-  context.fillStyle = shop.accentColor;
+  context.fillStyle = brandColor(shop.accentColor);
   context.fillRect(0, 0, WIDTH, HEADER);
 
   drawLogo(context, middle, 180, 105, logo);
   if (!logo) write(initials(shop.name), 184, 78, title, INK);
-  write(shop.name, 380, 100, title, textOn(shop.accentColor));
+  write(shop.name, 380, 100, title, '#FFFFFF');
 
   write('Scannez pour commander', 560, 60, body, INK);
   context.save();

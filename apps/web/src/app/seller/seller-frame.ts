@@ -1,6 +1,6 @@
 import { Component, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { textOn } from '../core/format';
+import { brandColor } from '../core/format';
 import { liveUpdates } from '../core/live-updates';
 import { Installable } from './installable';
 import { SellerStore } from './seller.store';
@@ -99,12 +99,13 @@ import { SellerStore } from './seller.store';
       display: none;
     }
   `,
-  host: { '[style.--accent]': 'accent()', '[style.--on]': 'on()' },
+  host: { '[style.--accent]': 'accent()' },
 })
 export class SellerFrame {
   protected readonly store = inject(SellerStore);
-  protected readonly accent = computed(() => this.store.shop()?.accentColor ?? '#16181D');
-  protected readonly on = computed(() => textOn(this.accent()));
+  protected readonly accent = computed(() =>
+    brandColor(this.store.shop()?.accentColor ?? '#16181D'),
+  );
 
   protected readonly answerText = computed(() => {
     const answer = this.store.answered();

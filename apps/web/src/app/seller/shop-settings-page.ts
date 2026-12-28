@@ -1,7 +1,7 @@
 import { Component, computed, inject, linkedSignal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api } from '../core/api';
-import { textOn } from '../core/format';
+import { brandColor } from '../core/format';
 import type { SellerShop } from '../core/models';
 import { SessionStore } from '../core/session.store';
 import { Toast } from '../core/toast';
@@ -18,7 +18,7 @@ import { SellerStore } from './seller.store';
         <h1>Ma boutique</h1>
         <div class="stack">
           <strong class="small">Ce que voient vos clientes</strong>
-          <div class="preview" [style.--accent]="color()" [style.--on]="onColor()">
+          <div class="preview" [style.--accent]="shownColor()">
             <div class="row brand">
               <app-logo [shop]="{ name: name(), logoUrl: shop.logoUrl }" style="--size: 60px" />
               <div>
@@ -180,7 +180,7 @@ export class ShopSettingsPage {
   private readonly savedColor = computed(() => this.store.shop()?.accentColor ?? '#16181D');
   protected readonly name = linkedSignal(() => this.savedName());
   protected readonly color = linkedSignal(() => this.savedColor());
-  protected readonly onColor = computed(() => textOn(this.color()));
+  protected readonly shownColor = computed(() => brandColor(this.color()));
 
   protected readonly links = computed(() => {
     const shop = this.store.shop();

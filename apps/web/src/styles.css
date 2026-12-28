@@ -22,7 +22,7 @@
   --photo: #eef0f3;
   --warn: #fff1cc;
   --alert: #ffd666;
-  /* Replaced by the colour of the shop, and by the readable text colour on top of it. */
+  /* Replaced by the colour of the shop, dark enough for white text. */
   --accent: #16181d;
   --on: #ffffff;
   --display: 'Bricolage Grotesque', system-ui, sans-serif;

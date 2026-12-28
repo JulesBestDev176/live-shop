@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, input } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterOutlet } from '@angular/router';
-import { textOn } from '../core/format';
+import { brandColor } from '../core/format';
 import { liveUpdates } from '../core/live-updates';
 import { CatalogStore } from './catalog.store';
 
@@ -20,13 +20,14 @@ import { CatalogStore } from './catalog.store';
       <div class="body muted" role="status">Chargement de la boutique…</div>
     }
   </main>`,
-  host: { '[style.--accent]': 'accent()', '[style.--on]': 'on()' },
+  host: { '[style.--accent]': 'accent()' },
 })
 export class ShopFrame {
   readonly slug = input.required<string>();
   protected readonly store = inject(CatalogStore);
-  protected readonly accent = computed(() => this.store.catalog()?.shop.accentColor ?? '#16181D');
-  protected readonly on = computed(() => textOn(this.accent()));
+  protected readonly accent = computed(() =>
+    brandColor(this.store.catalog()?.shop.accentColor ?? '#16181D'),
+  );
 
   constructor() {
     const title = inject(Title);

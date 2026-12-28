@@ -1,5 +1,4 @@
 const NBSP = '\u00a0';
-const INK = '#16181D';
 
 /** 12500 becomes "12 500 F", without line breaks inside. */
 export const fcfa = (amount: number): string =>
@@ -13,12 +12,24 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** Black or white text, whichever is easier to read on this colour. */
-export function textOn(hex: string): string {
-  const light = luminance(hex);
-  const white = 1.05 / (light + 0.05);
-  const dark = (light + 0.05) / (luminance(INK) + 0.05);
-  return white >= dark ? '#FFFFFF' : INK;
+/** Lowest contrast that keeps large or bold text readable (WCAG AA). */
+const MIN_CONTRAST = 3;
+
+/** The colour of a shop as a background: text on it is always white, so light colours get darker. */
+export function brandColor(hex: string): string {
+  let color = hex;
+  for (let share = 0.98; 1.05 / (luminance(color) + 0.05) < MIN_CONTRAST; share -= 0.02) {
+    color = darken(hex, share);
+  }
+  return color;
+}
+
+function darken(hex: string, share: number): string {
+  const part = (start: number) =>
+    Math.round(parseInt(hex.slice(start, start + 2), 16) * share)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${part(1)}${part(3)}${part(5)}`.toUpperCase();
 }
 
 export const initials = (name: string): string =>

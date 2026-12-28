@@ -1,4 +1,5 @@
 import { computed, effect, Injectable, isDevMode, type Signal, signal } from '@angular/core';
+import { brandColor } from '../core/format';
 import type { ShopBrand } from '../core/models';
 
 /** Not in the TypeScript library: only Chromium browsers send it. */
@@ -46,7 +47,7 @@ export class Installable {
         tag('link', { rel: 'manifest', href: `${base}/app.webmanifest` }),
         tag('link', { rel: 'apple-touch-icon', href: `${base}/icon/180?v=${version}` }),
         tag('meta', { name: 'apple-mobile-web-app-title', content: brand.name }),
-        tag('meta', { name: 'theme-color', content: brand.accentColor }),
+        tag('meta', { name: 'theme-color', content: brandColor(brand.accentColor) }),
       ];
       document.head.append(...tags);
       onCleanup(() => tags.forEach((element) => element.remove()));

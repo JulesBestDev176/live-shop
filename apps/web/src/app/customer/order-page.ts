@@ -2,7 +2,15 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Api, ApiError } from '../core/api';
-import { clockTime, duration, fcfa, phoneText, plural, textOn, whatsappUrl } from '../core/format';
+import {
+  clockTime,
+  duration,
+  fcfa,
+  phoneText,
+  plural,
+  brandColor,
+  whatsappUrl,
+} from '../core/format';
 import type { CustomerOrder } from '../core/models';
 import { liveUpdates } from '../core/live-updates';
 import { Toast } from '../core/toast';
@@ -25,7 +33,7 @@ type View =
   imports: [Icon, ItemLine, Logo, NgTemplateOutlet, TopBar],
   templateUrl: './order-page.html',
   styleUrl: './order-page.css',
-  host: { '[style.--accent]': 'accent()', '[style.--on]': 'on()' },
+  host: { '[style.--accent]': 'accent()' },
 })
 export default class OrderPage {
   readonly token = input.required<string>();
@@ -50,8 +58,9 @@ export default class OrderPage {
   private readonly secondsLeft = signal(0);
   private deadline = 0;
 
-  protected readonly accent = computed(() => this.order()?.shop.accentColor ?? '#16181D');
-  protected readonly on = computed(() => textOn(this.accent()));
+  protected readonly accent = computed(() =>
+    brandColor(this.order()?.shop.accentColor ?? '#16181D'),
+  );
 
   protected readonly view = computed<View | null>(() => {
     const order = this.order();

@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { Api } from '../core/api';
-import { ago, initials, textOn } from '../core/format';
+import { ago, initials, brandColor } from '../core/format';
 import { poll } from '../core/poll';
 import { Toast } from '../core/toast';
 
@@ -67,8 +67,8 @@ const STATUS: Record<Status, { label: string; style: string; action: string }> =
                 <span class="row">
                   <span
                     class="mono"
-                    [style.background]="shop.accentColor"
-                    [style.color]="textOn(shop.accentColor)"
+                    [style.background]="brandColor(shop.accentColor)"
+                    style="color: var(--on)"
                     >{{ initials(shop.name) }}</span>{{ shop.name }}
                 </span>
               </th>
@@ -119,7 +119,7 @@ export class AdminShopsPage {
   private readonly api = inject(Api);
   private readonly toast = inject(Toast);
   protected readonly STATUS = STATUS;
-  protected readonly textOn = textOn;
+  protected readonly brandColor = brandColor;
   protected readonly initials = initials;
   protected readonly ago = ago;
 

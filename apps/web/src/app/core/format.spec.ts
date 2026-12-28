@@ -1,4 +1,4 @@
-import { duration, choiceText, fcfa, initials, phoneText, textOn } from './format';
+import { brandColor, duration, choiceText, fcfa, initials, luminance, phoneText } from './format';
 
 describe('format', () => {
   it('groups thousands', () => {
@@ -6,10 +6,13 @@ describe('format', () => {
     expect(fcfa(1250000)).toBe('1\u00a0250\u00a0000\u00a0F');
   });
 
-  it('picks readable text for any shop colour', () => {
-    expect(textOn('#C8104B')).toBe('#FFFFFF');
-    expect(textOn('#FFC21A')).toBe('#16181D');
-    expect(textOn('#FFFFFF')).toBe('#16181D');
+  it('keeps white text readable on any shop colour', () => {
+    const contrast = (hex: string) => 1.05 / (luminance(hex) + 0.05);
+    expect(brandColor('#C8104B')).toBe('#C8104B');
+    expect(brandColor('#F26A1B')).toBe('#F26A1B');
+    for (const light of ['#FFC21A', '#FFFFFF', '#00FF00']) {
+      expect(contrast(brandColor(light))).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('describes a choice', () => {
