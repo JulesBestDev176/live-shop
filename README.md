@@ -20,11 +20,11 @@ npm run dev:api   # dans un terminal
 npm run dev:web   # dans un autre
 ```
 
-| Qui            | Adresse                               | Connexion                     |
-| -------------- | ------------------------------------- | ----------------------------- |
-| Cliente        | <http://localhost:4200/b/awa-couture> | aucune                        |
-| Vendeuse       | <http://localhost:4200/vendeuse/connexion>     | 77 000 00 10                  |
-| Administration | <http://localhost:4200/vendeuse/connexion>     | 77 000 00 99 (`ADMIN_PHONES`) |
+| Qui            | Adresse                                    | Connexion                     |
+| -------------- | ------------------------------------------ | ----------------------------- |
+| Cliente        | <http://localhost:4200/b/awa-couture>      | aucune                        |
+| Vendeuse       | <http://localhost:4200/vendeuse/connexion> | 77 000 00 10                  |
+| Administration | <http://localhost:4200/vendeuse/connexion> | 77 000 00 99 (`ADMIN_PHONES`) |
 
 En développement, le code de connexion s'affiche dans la console de l'API, sauf avec Relayio. Le lien Wave de la
 démonstration est faux : remplacez-le par le vôtre pour essayer un vrai paiement.
