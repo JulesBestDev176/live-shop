@@ -20,6 +20,7 @@ import { ENV, type Env } from '../config/config.module.js';
 import { Order, Payment, Shop } from '../database/entities.js';
 import { CryptoService } from '../infra/crypto.service.js';
 import { conflict, notFound } from '../infra/errors.js';
+import { networkOf } from '../infra/network.js';
 import { RateLimit, RateLimitGuard } from '../infra/rate-limit.guard.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { CheckoutService } from './checkout.service.js';
@@ -57,7 +58,7 @@ export class CustomerOrdersController {
       path: '/api/orders',
       maxAge: 365 * 86_400_000,
     });
-    return this.checkout.create(dto, device);
+    return this.checkout.create(dto, device, networkOf(request.ip));
   }
 
   @Get(':token')

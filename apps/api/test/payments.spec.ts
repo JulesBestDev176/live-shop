@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { Harness, WAVE_KEY, WAVE_LINK } from './harness.js';
+import { Harness, type Person, type TestShop, WAVE_KEY, WAVE_LINK } from './harness.js';
 
 const h = new Harness();
 beforeAll(() => h.start());
@@ -194,7 +194,8 @@ describe('Payments confirmed by the seller', () => {
     const token = await shop.placed(changes);
     await declare(token).expect(200);
     await h.db.query(
-      `UPDATE orders SET hold_expires_at = now() WHERE payment_status = 'submitted'`,
+      `UPDATE orders SET hold_expires_at = now() - interval '1 second'
+       WHERE payment_status = 'submitted'`,
     );
     await h.scheduler.expireReservations();
     expect(await shop.read(token)).toMatchObject({
@@ -430,5 +431,112 @@ describe('Payments confirmed by the seller', () => {
       await h.db.query(`UPDATE helpers SET invite_expires_at = now() - interval '1 second'`);
       expect((await join(path.replace('/aide/', ''))).body.code).toBe('INVITE_EXPIRED');
     });
+  });
+});
+
+describe('Changing where the money goes', () => {
+  const path = '/seller/shop/payment-methods/wave';
+  const elsewhere = { enabled: true, link: 'https://pay.wave.com/m/M_other/c/sn/' };
+  const phoneOf = async (person: Person) => (await person.get('/auth/me')).phone as string;
+  const lastTo = (phone: string) => h.messages.findLast((message) => message.phone === phone)!.text;
+
+  it('needs a fresh code, sent to the seller, and tells her', async () => {
+    const { seller } = await h.openShop({ payment: 'manual' });
+    const phone = await phoneOf(seller);
+    await h.ageSessions();
+    expect((await seller.put(path, elsewhere, 403)).code).toBe('CODE_REQUIRED');
+    expect((await seller.put('/seller/shop/wave', { apiKey: WAVE_KEY }, 403)).code).toBe(
+      'CODE_REQUIRED',
+    );
+    expect((await seller.get('/seller/shop')).paymentMethods).toContainEqual(
+      expect.objectContaining({ kind: 'wave', link: WAVE_LINK }),
+    );
+
+    await seller.post('/auth/confirm/code', {}, 204);
+    const code = /\d{6}/.exec(lastTo(phone))![0];
+    await seller.post('/auth/confirm', { code: code === '000000' ? '111111' : '000000' }, 400);
+    await seller.post('/auth/confirm', { code }, 204);
+    await seller.post('/auth/confirm', { code }, 400);
+    await seller.put(path, elsewhere);
+    const [note] = await seller.get('/seller/notifications');
+    expect(note).toMatchObject({ kind: 'payment_changed' });
+    expect(note.text).toContain('M_other');
+    expect(lastTo(phone)).toContain('M_other');
+  });
+
+  it('cannot be passed by deleting the method first, or with a sign-in code', async () => {
+    const { seller } = await h.openShop({ payment: 'manual' });
+    const phone = await phoneOf(seller);
+    await h.ageSessions();
+    await seller.delete(path, 200);
+    await seller.put(path, elsewhere, 403);
+    await h.http.post('/api/auth/code').send({ phone }).expect(204);
+    await seller.post('/auth/confirm', { code: /\d{6}/.exec(lastTo(phone))![0] }, 400);
+  });
+
+  it('leaves the other changes free, and verifies only the session that typed the code', async () => {
+    const { seller } = await h.openShop({ payment: 'manual' });
+    await h.ageSessions();
+    await seller.put(path, { enabled: false, link: WAVE_LINK, holder: 'Awa' });
+    await h.signIn(await phoneOf(seller));
+    await seller.put(path, elsewhere, 403);
+  });
+
+  it('is never open to a helper', async () => {
+    const { seller } = await h.openShop({ payment: 'manual' });
+    const invite = await seller.post('/seller/helpers', { name: 'Fatou' }, 201);
+    const token = invite.path.split('/').at(-1);
+    const helper = h.personFrom(await h.http.post('/api/auth/join').send({ token }).expect(200));
+    await helper.post('/auth/confirm/code', {}, 403);
+  });
+});
+
+describe('False orders', () => {
+  const from = (shop: TestShop, ip: string, changes = {}) =>
+    shop.order(changes).set('X-Forwarded-For', ip);
+  const limit = (value: number) =>
+    h.db.query(`UPDATE platform_settings SET value = $1 WHERE key = 'open_orders_per_network'`, [
+      value,
+    ]);
+  afterEach(() => limit(50));
+
+  it('limits the orders waiting behind one connection, even sent together', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 20 });
+    await limit(2);
+    const replies = await Promise.all(Array.from({ length: 6 }, () => from(shop, '41.82.10.7')));
+    expect(replies.filter((reply) => reply.status === 201)).toHaveLength(2);
+    expect(replies.find((reply) => reply.status !== 201)!.body.code).toBe('TOO_MANY_OPEN');
+    expect(await h.stockOf(shop.variantId)).toBe(18);
+    await from(shop, '41.82.10.8').expect(201);
+    // Cancelled orders no longer count.
+    const { token } = replies.find((reply) => reply.status === 201)!.body;
+    await h.http.post(`/api/orders/${token}/cancel`).expect(200);
+    await from(shop, '41.82.10.7').expect(201);
+  });
+
+  it('does not stop a known customer, nor count an internal address', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 20 });
+    const customerPhone = h.nextPhone();
+    await from(shop, '41.82.10.7', { customerPhone }).expect(201);
+    const [order] = await shop.seller.get('/seller/orders');
+    await shop.seller.post(
+      '/seller/orders/payments',
+      { orderIds: [order.id], received: true },
+      204,
+    );
+    await limit(1);
+    await from(shop, '41.82.10.7').expect(201);
+    await from(shop, '41.82.10.7').expect(429);
+    await from(shop, '41.82.10.7', { customerPhone }).expect(201);
+    for (let i = 0; i < 3; i++) await from(shop, '10.0.0.4').expect(201);
+  });
+
+  it('points out a newcomer who holds most of the units', async () => {
+    const shop = await h.openShop({ payment: 'manual', stock: 10 });
+    await shop.placed({ customerName: 'Petite' });
+    await shop.placed({ customerName: 'Grande', quantity: 6, expectedAmount: 76000 });
+    const orders = await shop.seller.get('/seller/orders');
+    const large = orders.filter((order: { large: boolean }) => order.large);
+    expect(large.map((order: { customerName: string }) => order.customerName)).toEqual(['Grande']);
   });
 });

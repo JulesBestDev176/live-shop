@@ -20,6 +20,9 @@ const PLATFORM: [key: string, label: string, unit: string][] = [
   ['keep_customer_months', 'Infos des clientes', 'mois'],
   ['keep_order_years', 'Commandes', 'ans'],
 ];
+const PROTECTION: [key: string, label: string, unit: string][] = [
+  ['open_orders_per_network', 'En attente par connexion', 'commandes par boutique'],
+];
 const SWITCHES: [key: string, label: string, text: string][] = [
   [
     'require_approval',
@@ -41,6 +44,11 @@ const GROUPS = [
     title: 'Valeurs de départ des boutiques',
     text: 'Chaque vendeuse les change ensuite comme elle veut.',
     rows: DEFAULTS,
+  },
+  {
+    title: 'Fausses commandes',
+    text: 'Plusieurs téléphones d’un même opérateur peuvent partager une connexion. Augmentez ce nombre si de vraies clientes sont refusées.',
+    rows: PROTECTION,
   },
   { title: 'Conservation des données', text: '', rows: PLATFORM },
 ];

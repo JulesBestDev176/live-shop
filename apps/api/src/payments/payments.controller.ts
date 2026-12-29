@@ -16,7 +16,8 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { Request } from 'express';
 import { DataSource } from 'typeorm';
-import { MyShop, SellerGuard } from '../auth/auth.guard.js';
+import { MyShop, SellerGuard, SignedInUser } from '../auth/auth.guard.js';
+import { AuthService, type CurrentUser } from '../auth/auth.service.js';
 import { Shop } from '../database/entities.js';
 import { WaveKeyDto } from '../shops/shops.dto.js';
 import { ShopsService } from '../shops/shops.service.js';
@@ -31,11 +32,13 @@ export class PaymentsController {
     @InjectDataSource() private readonly db: DataSource,
     private readonly payments: PaymentsService,
     private readonly shops: ShopsService,
+    private readonly auth: AuthService,
   ) {}
 
   @Put('seller/shop/wave')
   @UseGuards(SellerGuard)
-  async connect(@MyShop() shop: Shop, @Body() dto: WaveKeyDto) {
+  async connect(@MyShop() shop: Shop, @SignedInUser() user: CurrentUser, @Body() dto: WaveKeyDto) {
+    this.auth.requireRecentCode(user);
     await this.payments.connectWave(shop, dto.apiKey, dto.webhookSecret);
     return this.shops.describe(await this.db.manager.findOneByOrFail(Shop, { id: shop.id }));
   }

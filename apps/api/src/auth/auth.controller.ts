@@ -16,9 +16,14 @@ class SendCodeDto {
   phone: string;
 }
 
+const Code = () => Matches(/^\d{6}$/, { message: 'Le code contient 6 chiffres.' });
+
 class SignInDto extends SendCodeDto {
-  @Matches(/^\d{6}$/, { message: 'Le code contient 6 chiffres.' })
-  code: string;
+  @Code() code: string;
+}
+
+class ConfirmDto {
+  @Code() code: string;
 }
 
 class JoinDto {
@@ -50,6 +55,23 @@ export class AuthController {
   @RateLimit('otp-check', 60, 3600)
   async signIn(@Body() dto: SignInDto, @Res({ passthrough: true }) response: Response) {
     return this.remember(response, await this.auth.signIn(dto.phone, dto.code));
+  }
+
+  /** Before changing where the money goes: see `requireRecentCode`. */
+  @Post('confirm/code')
+  @HttpCode(204)
+  @RateLimit('otp-send', 20, 3600)
+  @UseGuards(SignedInGuard)
+  async sendConfirmation(@SignedInUser() user: CurrentUser): Promise<void> {
+    await this.auth.sendConfirmation(user);
+  }
+
+  @Post('confirm')
+  @HttpCode(204)
+  @RateLimit('otp-check', 60, 3600)
+  @UseGuards(SignedInGuard)
+  async confirm(@SignedInUser() user: CurrentUser, @Body() dto: ConfirmDto): Promise<void> {
+    await this.auth.confirm(user, dto.code);
   }
 
   /** A POST behind a button: a link preview in WhatsApp must not use up the invitation. */

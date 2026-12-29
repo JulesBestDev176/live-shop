@@ -1,5 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { Api } from '../core/api';
+import { Api, ApiError } from '../core/api';
 import { phoneText } from '../core/format';
 import type { PaymentMethod, PaymentMethodKind, SellerShop } from '../core/models';
 import { Toast } from '../core/toast';
@@ -14,6 +14,12 @@ const KINDS: [PaymentMethodKind, string][] = [
   ['yas', 'Mixx by Yas'],
   ['other', 'Autre moyen'],
 ];
+
+/** A change, and what to do once it is saved. */
+interface Change {
+  send: () => Promise<SellerShop>;
+  done: () => void;
+}
 
 @Component({
   imports: [Icon, PageTitle, Switch],
@@ -65,7 +71,30 @@ const KINDS: [PaymentMethodKind, string][] = [
       }
     </div>
 
-    @if (draft(); as draft) {
+    @if (blocked()) {
+      <div class="sheet">
+        <form role="dialog" aria-label="Confirmer avec un code" (submit)="confirm($event)">
+          <h2>Entrez le code reçu sur WhatsApp</h2>
+          <p>Vous changez l’endroit où arrive votre argent. Ce code vérifie que c’est bien vous.</p>
+          <label class="field"
+            >Code à 6 chiffres
+            <input
+              class="input"
+              name="code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              required
+            />
+          </label>
+          <button class="btn" [disabled]="busy()">Confirmer</button>
+          <button type="button" class="link" [disabled]="busy()" (click)="sendCode()">
+            Renvoyer le code
+          </button>
+          <button type="button" class="link" (click)="blocked.set(null)">Annuler</button>
+        </form>
+      </div>
+    } @else if (draft(); as draft) {
       <div class="sheet">
         <form role="dialog" [attr.aria-label]="draft.label" (submit)="save($event)">
           <div class="between">
@@ -166,6 +195,8 @@ export class PaymentSettingsPage {
 
   protected readonly draft = signal<PaymentMethod | null>(null);
   protected readonly busy = signal(false);
+  /** Waits for the code sent to the seller. */
+  protected readonly blocked = signal<Change | null>(null);
   private readonly saved = computed(() => this.store.shop()?.paymentMethods ?? []);
   protected readonly rows = computed(() =>
     KINDS.filter(([kind]) => this.store.shop()?.allowedMethods.includes(kind)).map(
@@ -224,43 +255,75 @@ export class PaymentSettingsPage {
   protected async save(event: Event): Promise<void> {
     event.preventDefault();
     const { kind, label, link, number, holder, enabled } = this.draft()!;
-    const done = await this.run(() =>
-      this.api.put<SellerShop>(`/seller/shop/payment-methods/${kind}`, {
-        enabled,
-        label,
-        ...(link?.trim() && { link }),
-        ...(number?.trim() && { number }),
-        ...(holder?.trim() && { holder }),
-      }),
-    );
-    if (done) this.draft.set(null);
+    await this.run({
+      send: () =>
+        this.api.put<SellerShop>(`/seller/shop/payment-methods/${kind}`, {
+          enabled,
+          label,
+          ...(link?.trim() && { link }),
+          ...(number?.trim() && { number }),
+          ...(holder?.trim() && { holder }),
+        }),
+      done: () => this.close(),
+    });
   }
 
   protected async remove(kind: PaymentMethodKind): Promise<void> {
-    const done = await this.run(() =>
-      this.api.delete<SellerShop>(`/seller/shop/payment-methods/${kind}`),
-    );
-    if (done) this.draft.set(null);
+    await this.run({
+      send: () => this.api.delete<SellerShop>(`/seller/shop/payment-methods/${kind}`),
+      done: () => this.close(),
+    });
   }
 
   protected async connectWave(event: Event): Promise<void> {
     event.preventDefault();
     const form = event.target as HTMLFormElement;
     const { apiKey, webhookSecret } = Object.fromEntries(new FormData(form));
-    const done = await this.run(() =>
-      this.api.put<SellerShop>('/seller/shop/wave', {
-        apiKey,
-        ...(webhookSecret && { webhookSecret }),
-      }),
-    );
-    if (done) form.reset();
+    await this.run({
+      send: () =>
+        this.api.put<SellerShop>('/seller/shop/wave', {
+          apiKey,
+          ...(webhookSecret && { webhookSecret }),
+        }),
+      done: () => form.reset(),
+    });
   }
 
-  private async run(action: () => Promise<SellerShop>): Promise<boolean> {
-    if (this.busy()) return false;
+  protected async confirm(event: Event): Promise<void> {
+    event.preventDefault();
+    const change = this.blocked();
+    if (!change || this.busy()) return;
+    const code = String(new FormData(event.target as HTMLFormElement).get('code')).trim();
     this.busy.set(true);
-    const done = await this.toast.attempt(async () => this.store.shop.set(await action()));
+    const confirmed = await this.toast.attempt(() => this.api.post('/auth/confirm', { code }));
     this.busy.set(false);
-    return done;
+    if (!confirmed) return;
+    this.blocked.set(null);
+    await this.run(change);
+  }
+
+  protected async sendCode(): Promise<boolean> {
+    this.busy.set(true);
+    const sent = await this.toast.attempt(() => this.api.post('/auth/confirm/code'));
+    this.busy.set(false);
+    return sent;
+  }
+
+  private async run(change: Change): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    let codeNeeded = false;
+    const saved = await this.toast.attempt(async () => {
+      try {
+        this.store.shop.set(await change.send());
+      } catch (error) {
+        codeNeeded = error instanceof ApiError && error.code === 'CODE_REQUIRED';
+        if (!codeNeeded) throw error;
+      }
+    });
+    this.busy.set(false);
+    if (codeNeeded) {
+      if (await this.sendCode()) this.blocked.set(change);
+    } else if (saved) change.done();
   }
 }

@@ -14,6 +14,7 @@ const PLATFORM_KEYS = [
   'keep_unsold_photo_days',
   'keep_customer_months',
   'keep_order_years',
+  'open_orders_per_network',
 ] as const;
 
 /** 0 or 1. */

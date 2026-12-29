@@ -96,16 +96,27 @@ async function seed(): Promise<void> {
     const owner = await db.findOneByOrFail(User, { phone: SELLER_PHONE });
     const shop = await shops.create(owner.id, 'Awa Couture');
     await db.update(Shop, shop.id, { status: 'active', pickupEnabled: true });
+    const trusted = () => undefined;
     // Not a real merchant: Wave shows an error page. Replace it with your own link to try a payment.
-    await shops.savePaymentMethod(shop, 'wave', {
-      enabled: true,
-      link: 'https://pay.wave.com/m/M_demo/c/sn/',
-    });
-    await shops.savePaymentMethod(shop, 'orange_money', {
-      enabled: true,
-      number: SELLER_PHONE,
-      holder: 'Awa Ndiaye',
-    });
+    await shops.savePaymentMethod(
+      shop,
+      'wave',
+      {
+        enabled: true,
+        link: 'https://pay.wave.com/m/M_demo/c/sn/',
+      },
+      trusted,
+    );
+    await shops.savePaymentMethod(
+      shop,
+      'orange_money',
+      {
+        enabled: true,
+        number: SELLER_PHONE,
+        holder: 'Awa Ndiaye',
+      },
+      trusted,
+    );
     for (const [name, fee] of Object.entries(ZONES)) {
       await db.insert(DeliveryZone, { shopId: shop.id, name, fee });
     }
