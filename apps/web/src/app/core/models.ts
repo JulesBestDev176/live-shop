@@ -188,6 +188,8 @@ export interface SellerOrder {
   feeToCollect: number;
   provider: PaymentProvider | null;
   methodLabel: string;
+  /** Someone new holds as many units as what is left for everyone else. */
+  large: boolean;
   /** Declared after the reservation ended. */
   late: boolean;
   /** Sold to someone else meanwhile: if the money came, it has to be sent back. */

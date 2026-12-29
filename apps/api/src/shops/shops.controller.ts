@@ -24,7 +24,7 @@ import {
   SignedInGuard,
   SignedInUser,
 } from '../auth/auth.guard.js';
-import type { CurrentUser } from '../auth/auth.service.js';
+import { AuthService, type CurrentUser } from '../auth/auth.service.js';
 import {
   DeliveryZone,
   PAYMENT_METHOD_KINDS,
@@ -55,6 +55,7 @@ export class SellerShopController {
     @InjectDataSource() private readonly db: DataSource,
     private readonly shops: ShopsService,
     private readonly media: MediaService,
+    private readonly auth: AuthService,
   ) {}
 
   @Post()
@@ -91,9 +92,10 @@ export class SellerShopController {
   async savePaymentMethod(
     @MyShop() shop: Shop,
     @Param('kind', new ParseEnumPipe(PAYMENT_METHOD_KINDS)) kind: PaymentMethodKind,
+    @SignedInUser() user: CurrentUser,
     @Body() dto: PaymentMethodDto,
   ) {
-    await this.shops.savePaymentMethod(shop, kind, dto);
+    await this.shops.savePaymentMethod(shop, kind, dto, () => this.auth.requireRecentCode(user));
     return this.reload(shop.id);
   }
 

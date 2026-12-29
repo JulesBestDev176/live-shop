@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, IsNull, type EntityManager } from 'typeorm';
 import {
@@ -15,6 +15,8 @@ import {
 import { CryptoService } from '../infra/crypto.service.js';
 import { badRequest, conflict, notFound } from '../infra/errors.js';
 import { RedisService } from '../infra/redis.service.js';
+import { MessageSender } from '../notifications/message-sender.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { preorderLeft, mediaUrl, presentShopBrand, presentVariant } from './shop-presenter.js';
 import {
@@ -41,11 +43,15 @@ const slugify = (name: string) =>
 
 @Injectable()
 export class ShopsService {
+  private readonly logger = new Logger(ShopsService.name);
+
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly redis: RedisService,
     private readonly crypto: CryptoService,
     private readonly settings: SettingsService,
+    private readonly notifications: NotificationsService,
+    private readonly messages: MessageSender,
   ) {}
 
   async create(ownerId: string, name: string): Promise<Shop> {
@@ -80,10 +86,12 @@ export class ShopsService {
     await this.forgetCatalog(shop.slug);
   }
 
+  /** `beforeRedirect` runs when the money would go somewhere else, and throws to refuse. */
   async savePaymentMethod(
     shop: Shop,
     kind: PaymentMethodKind,
     dto: PaymentMethodDto,
+    beforeRedirect: () => void,
   ): Promise<void> {
     const { enabled, link = null, number = null, holder = null } = dto;
     if (!link && !number) {
@@ -96,12 +104,30 @@ export class ShopsService {
       throw badRequest('LABEL_REQUIRED', 'Donnez un nom à ce moyen de paiement.');
     }
     const label = kind === 'other' ? dto.label! : METHOD_LABELS[kind];
+    const saved = await this.db.manager.findOneBy(PaymentMethod, { shopId: shop.id, kind });
+    const redirects = saved?.link !== link || saved.number !== number;
+    if (redirects) beforeRedirect();
     await this.db.manager.upsert(
       PaymentMethod,
       { shopId: shop.id, kind, label, link, number, holder: holder || null, enabled },
       ['shopId', 'kind'],
     );
     await this.forgetCatalog(shop.slug);
+    if (redirects) {
+      const target = [link?.replace('https://', ''), number].filter(Boolean).join(' ou ');
+      await this.tellMoneyMoved(shop, `Vos clientes paient maintenant avec ${label} : ${target}.`);
+    }
+  }
+
+  /** In the shop, and by message to her number in case someone else uses her session. */
+  private async tellMoneyMoved(shop: Shop, change: string): Promise<void> {
+    const text = `${change} Si ce n’est pas vous, corrigez-le tout de suite dans Paiement.`;
+    await this.notifications.notify(shop.id, 'payment_changed', text);
+    const owner = await this.db.manager.findOneByOrFail(User, { id: shop.ownerId });
+    // Already saved: a message that fails must not look like a failed change.
+    void this.messages
+      .send(owner.phone, `${shop.name} : ${text}`)
+      .catch((error: unknown) => this.logger.warn(`Payment change not sent: ${String(error)}`));
   }
 
   async deletePaymentMethod(shop: Shop, kind: PaymentMethodKind): Promise<void> {
@@ -119,6 +145,7 @@ export class ShopsService {
       }),
     });
     await this.forgetCatalog(shop.slug);
+    await this.tellMoneyMoved(shop, 'Un compte Wave Business est maintenant relié à la boutique.');
   }
 
   async waveSecrets(shopId: string): Promise<{ apiKey: string | null; webhook: string | null }> {

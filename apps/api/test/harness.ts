@@ -37,6 +37,7 @@ export class Harness {
       REDIS_URL: TEST_REDIS_URL,
       APP_SECRET: 'test-secret-test-secret-test-secret-1234',
       ADMIN_PHONES: ADMIN_PHONE,
+      TRUST_PROXY: '1',
       S3_ENDPOINT: 'http://unused',
       S3_BUCKET: 'unused',
       S3_ACCESS_KEY: 'unused',
@@ -139,7 +140,14 @@ export class Harness {
       201,
     );
     const zones = await seller.get('/seller/shop/zones');
+    // She was told about her new payment methods: each test starts from an empty list.
+    await this.db.query('DELETE FROM notifications');
     return new TestShop(this, seller, shop.slug, product, zones[0].id);
+  }
+
+  /** As if every session had been opened long ago. */
+  async ageSessions(): Promise<void> {
+    await this.db.query(`UPDATE sessions SET verified_at = now() - interval '1 hour'`);
   }
 
   stockOf(variantId: string): Promise<number> {

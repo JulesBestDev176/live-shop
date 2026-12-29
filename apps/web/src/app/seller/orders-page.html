@@ -55,6 +55,12 @@
                   >S’annule dans {{ duration(order.waitSecondsLeft) }}</span
                 >
               }
+              @if (order.large) {
+                <span class="tiny line issue"
+                  >Nouvelle cliente, {{ order.item.quantity }} pièces : appelez-la avant de
+                  garder</span
+                >
+              }
               @if (order.outOfStock) {
                 <span class="tiny line issue">Plus en stock, à rembourser si elle a payé</span>
               }

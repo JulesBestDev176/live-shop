@@ -71,6 +71,13 @@ départ), une seule commande en attente pour une nouvelle cliente (trois si elle
 fois), et blocage d'un numéro après deux faux paiements. La vendeuse règle ces durées librement.
 Si l'argent arrive après l'annulation, la commande reste confirmable.
 
+Contre le blocage du stock : au plus 50 commandes en attente par connexion internet et par boutique
+(réglable dans l'administration, les clientes déjà connues ne sont pas concernées), et un
+avertissement dans « Commandes » quand une nouvelle cliente réserve beaucoup de pièces.
+
+Changer le lien, le numéro ou la clé qui reçoit l'argent demande un code WhatsApp, sauf dans les
+10 minutes après la connexion. La vendeuse est ensuite prévenue dans son espace et par WhatsApp.
+
 À savoir : le montant est ajouté au lien Wave avec `?amount=`. Wave ne documente pas ce paramètre.
 S'il est ignoré, la cliente tape le montant affiché.
 
@@ -98,7 +105,8 @@ npm run build
   passer les WebSocket de `/api/ws` et limiter les connexions par adresse.
 - Servez `index.html` et `app-worker.js` avec `Cache-Control: no-cache`, et `index.html` pour toute
   adresse qui n'est pas un fichier.
-- `TRUST_PROXY` : le nombre de proxys devant l'API.
+- `TRUST_PROXY` : le nombre de proxys devant l'API. S'il est faux, les limites par connexion ne
+  protègent plus, ou comptent toutes les clientes ensemble.
 - Changez `APP_SECRET` et tous les mots de passe, et sauvegardez PostgreSQL et le stockage.
 - Lancez `npm run migrate:prod -w api` avant chaque nouvelle version.
 

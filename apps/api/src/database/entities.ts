@@ -36,6 +36,8 @@ export class Session {
   @Column('uuid', { nullable: true }) userId: string | null;
   @Column('uuid', { nullable: true }) helperId: string | null;
   @Column('timestamptz') expiresAt: Date;
+  /** Last time a code sent to the phone was typed in this session. */
+  @Column('timestamptz') verifiedAt: Date;
 }
 
 @Entity('platform_settings')
@@ -166,6 +168,8 @@ export class Order {
   @Column('text') customerName: string;
   @Column('text') customerPhone: string;
   @Column('uuid', { nullable: true }) deviceId: string | null;
+  /** Keyed hash of the internet connection. Null when it is unknown. */
+  @Column('text', { nullable: true }) networkHash: string | null;
   /** The seller unblocked this person: a payment never found no longer counts. */
   @Column('boolean') forgiven: boolean;
   @Column('text') method: DeliveryMethod;

@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In } from 'typeorm';
-import { type FulfillmentStatus, Order, Payment, type Shop } from '../database/entities.js';
+import {
+  type FulfillmentStatus,
+  Order,
+  Payment,
+  type Shop,
+  Variant,
+} from '../database/entities.js';
 import { notFound } from '../infra/errors.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { presentForSeller } from './order-presenter.js';
@@ -10,6 +16,8 @@ import { TrustService } from './trust.service.js';
 
 const DONE_SHOWN = 100;
 const SEARCH_SHOWN = 20;
+/** From this many units, an order from someone new can be worth a call. */
+const MANY_UNITS = 3;
 
 /** From which states each step is possible. */
 const STEPS: Record<OrderStep, { from: FulfillmentStatus[]; pickupFrom?: FulfillmentStatus[] }> = {
@@ -84,18 +92,34 @@ export class SellerOrdersService {
   private async present(shop: Shop, orders: Order[]) {
     if (!orders.length) return [];
     const unpaid = orders.filter((order) => !order.paidAt);
-    const [payments, known] = await Promise.all([
+    const waiting = unpaid.filter((order) => order.holdsStock && !order.isPreorder);
+    const [payments, known, variants] = await Promise.all([
       this.db.manager.findBy(Payment, { orderId: In(orders.map((order) => order.id)) }),
       this.trust.knownPhones(
         shop.id,
         unpaid.map((order) => order.customerPhone),
       ),
+      this.db.manager.find(Variant, {
+        where: { id: In(waiting.map((order) => order.variantId)) },
+        select: { id: true, stock: true },
+      }),
     ]);
     const paymentOf = new Map(payments.map((payment) => [payment.orderId, payment]));
+    const stockOf = new Map(variants.map(({ id, stock }) => [id, stock]));
+    // At least as many units as what is left for everyone else.
+    const large = new Set(
+      waiting.filter(
+        ({ customerPhone, quantity, variantId }) =>
+          !known.has(customerPhone) &&
+          quantity >= MANY_UNITS &&
+          quantity >= (stockOf.get(variantId) ?? 0),
+      ),
+    );
     return orders
-      .map((order) =>
-        presentForSeller(order, paymentOf.get(order.id), known.has(order.customerPhone)),
-      )
+      .map((order) => ({
+        ...presentForSeller(order, paymentOf.get(order.id), known.has(order.customerPhone)),
+        large: large.has(order),
+      }))
       .filter(
         (order) =>
           order.provider === 'manual' || !['pending', 'expired'].includes(order.paymentStatus),

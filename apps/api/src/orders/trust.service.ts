@@ -1,4 +1,4 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
 import type { Shop } from '../database/entities.js';
@@ -12,28 +12,39 @@ const MAX_OPEN = { newcomer: 1, known: 3 };
 const PAID = `payment_status IN ('paid', 'refund_due', 'refunded')`;
 const UNFOUNDED = `payment_status = 'expired' AND submitted_at IS NOT NULL AND NOT forgiven`;
 
+interface Buyer {
+  phone: string;
+  device: string;
+  networkHash: string | null;
+}
+
 /**
  * Keeps people who say they paid, and did not, from wearing the seller out. People are
  * recognised by phone number, and by browser because a number can be invented.
  */
 @Injectable()
 export class TrustService {
+  private readonly logger = new Logger(TrustService.name);
+
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly settings: SettingsService,
   ) {}
 
-  /** Call inside the transaction that creates the order. `blockAfter`: false payments allowed. */
+  /**
+   * Call inside the transaction that creates the order. `blockAfter`: false payments allowed.
+   * `perNetwork`: orders that newcomers behind one internet connection may have waiting.
+   */
   async checkMayOrder(
     manager: EntityManager,
     shop: Shop,
-    phone: string,
-    device: string,
-    blockAfter: number,
+    { phone, device, networkHash }: Buyer,
+    { blockAfter, perNetwork }: { blockAfter: number; perNetwork: number },
   ): Promise<void> {
     // One order at a time per person, so the counts below cannot be raced. Sorted: two
     // requests that share both keys always lock them in the same order.
-    for (const key of [`${shop.id}:${phone}`, `${shop.id}:${device}`].sort()) {
+    const people = [phone, device, ...(networkHash ? [networkHash] : [])];
+    for (const key of people.map((person) => `${shop.id}:${person}`).sort()) {
       await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key]);
     }
     const [row] = await manager.query<{ open: number; known: boolean; unfounded: number }[]>(
@@ -59,6 +70,31 @@ export class TrustService {
         429,
       );
     }
+    if (!known && networkHash) await this.checkNetwork(manager, shop, networkHash, perNetwork);
+  }
+
+  /** Numbers and browsers can be invented, the connection much less. */
+  private async checkNetwork(
+    manager: EntityManager,
+    shop: Shop,
+    networkHash: string,
+    limit: number,
+  ): Promise<void> {
+    const [row] = await manager.query<{ open: number }[]>(
+      `SELECT count(*)::int AS open FROM orders
+       WHERE shop_id = $1 AND network_hash = $2 AND payment_status IN ('pending', 'submitted')`,
+      [shop.id, networkHash],
+    );
+    if (row!.open < limit) return;
+    // Phones of one operator can share an address: the admin raises the limit if this is a crowd.
+    this.logger.warn(`Shop ${shop.slug}: ${limit} orders are waiting behind one connection`);
+    throw new HttpException(
+      {
+        code: 'TOO_MANY_OPEN',
+        message: `Trop de commandes attendent sur votre réseau. Écrivez à ${shop.name} ou réessayez plus tard.`,
+      },
+      429,
+    );
   }
 
   async knownPhones(shopId: string, phones: string[]): Promise<Set<string>> {

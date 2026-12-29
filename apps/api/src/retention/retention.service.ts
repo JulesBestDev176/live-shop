@@ -44,7 +44,8 @@ export class RetentionService {
 
     await this.db.query(
       `UPDATE orders
-       SET customer_name = 'Cliente', customer_phone = '', device_id = NULL, landmark = '', anonymized_at = now()
+       SET customer_name = 'Cliente', customer_phone = '', device_id = NULL, network_hash = NULL,
+         landmark = '', anonymized_at = now()
        WHERE anonymized_at IS NULL
          AND created_at < now() - make_interval(months => $1)
          AND payment_status NOT IN ('pending', 'submitted', 'refund_due')`,

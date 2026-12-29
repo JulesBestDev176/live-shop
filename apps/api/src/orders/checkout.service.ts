@@ -27,7 +27,11 @@ export class CheckoutService {
   ) {}
 
   /** Reserves the units, then opens the payment. Returns the token of the order page. */
-  async create(dto: CreateOrderDto, device: string): Promise<{ token: string }> {
+  async create(
+    dto: CreateOrderDto,
+    device: string,
+    network: string | null,
+  ): Promise<{ token: string }> {
     const known = await this.db.manager.findOneBy(Order, { requestId: dto.requestId });
     if (known) return this.answer(known);
 
@@ -44,7 +48,9 @@ export class CheckoutService {
         'Ce moyen de paiement n’est plus proposé. Choisissez-en un autre.',
       );
     }
-    const rules = this.settings.forShop(shop, await this.settings.platform());
+    const platform = await this.settings.platform();
+    const rules = this.settings.forShop(shop, platform);
+    const networkHash = network && this.crypto.hash(network);
     // A payment link made by the Wave API closes by itself after 30 minutes.
     const holdMinutes =
       method.provider === 'wave'
@@ -55,7 +61,12 @@ export class CheckoutService {
     let order: Order;
     try {
       order = await this.db.transaction(async (manager) => {
-        await this.trust.checkMayOrder(manager, shop, dto.customerPhone, device, rules.block_after);
+        await this.trust.checkMayOrder(
+          manager,
+          shop,
+          { phone: dto.customerPhone, device, networkHash },
+          { blockAfter: rules.block_after, perNetwork: platform.open_orders_per_network },
+        );
 
         const { product, variant } = await this.findOnSale(manager, shop.id, dto.variantId);
         const isPreorder = await this.reserve(manager, product, variant, dto);
@@ -87,6 +98,7 @@ export class CheckoutService {
           customerName: dto.customerName,
           customerPhone: dto.customerPhone,
           deviceId: device,
+          networkHash,
           method: place.method,
           zoneName: place.name,
           deliveryFee: place.fee,
